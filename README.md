@@ -1,6 +1,6 @@
-# FleetPulse GIS v2.0
+# FleetPulse GIS v3.0
 
-**Full-Stack Real-Time Fleet Telemetry, Capacitated Vehicle Routing (CVRP) & Cold-Chain IoT Dispatch Control Room** (`.NET 10` Clean Architecture Backend + `React 19` Interactive GIS Frontend) — engineered for high-density logistics corridors (**Ho Chi Minh City · Binh Duong · Dong Nai**).
+**Enterprise Last-Mile CVRP, Cold-Chain Thermal Excursion & Carbon-Efficient EV Fleet Optimizer** (`.NET 10` Clean Architecture Backend + `React 19` Interactive GIS Frontend) — engineered for high-density logistics corridors (**Ho Chi Minh City · Binh Duong · Dong Nai**).
 
 - **Live Control Room:** [https://tvt987.github.io/fleetpulse-gis/](https://tvt987.github.io/fleetpulse-gis/)
 - **OpenAPI 3.1 Contract:** [`docs/openapi.yaml`](docs/openapi.yaml)
@@ -13,17 +13,17 @@
 ```mermaid
 flowchart LR
     subgraph Edge["In-Cab Cold-Chain IoT"]
-        GPS["OBD-II GPS & BLE Reefer Probes\n(-18C / +4C / Ambient)"]
+        GPS["OBD-II GPS & BLE Reefer Probes\n(-18C / +2..+8C / +12C / Ambient)"]
     end
 
     subgraph ControlRoom["React 19 + TypeScript GIS Frontend (Nginx / GH Pages)"]
         UI["Daylight Cartographic Map\n(Canvas Graticule + Pan/Zoom SVG)"]
-        ENG["Edge Engines: CVRP CW+2-Opt,\nShift Playback 08:00-17:00, Geofence Log"]
+        ENG["Edge Engines: CVRP CW+2-Opt,\nCold-Chain USP MKT Lab, EV 60-Mo TCO Lab,\nShift Playback 08:00-17:00, Geofence Log"]
     end
 
     subgraph Backend[".NET 10 Clean Architecture API"]
-        API["FleetPulse.Api (Minimal API)\n/health · /routes/optimize · /telemetry/ingest · /fleet/summary"]
-        DOM["FleetPulse.Domain\nGeoMathCalculator · CvrpSolver · ColdChainTelemetryAnalyzer"]
+        API["FleetPulse.Api (Minimal API)\n/health · /routes/optimize · /telemetry/ingest\n/fleet/summary · /coldchain/thermal-simulate · /fleet/electrification-roi"]
+        DOM["FleetPulse.Domain\nGeoMathCalculator · CvrpSolver · ColdChainTelemetryAnalyzer\nColdChainThermalSimulator · FleetElectrificationAnalyzer"]
     end
 
     subgraph Infra["Telemetry & Spatial Data Tier (Docker Compose)"]
@@ -43,23 +43,29 @@ flowchart LR
 
 ---
 
-## v2.0 Key Capabilities
+## v3.0 Masterwork Capabilities
 
-### Frontend Cartographic Control Room (`src/`)
-- **Interactive Click-to-Add Delivery Stop Mode:** Toggle **"Add Stop on Map"**, click anywhere across the HCMC–Binh Duong–Dong Nai SVG corridor to project `(x, y) -> (lat, lng)`, set cargo weight (`kg`) and cold-chain tier (`Frozen -18°C` / `Chilled +4°C` / `Ambient`), drop the pin, and re-run Clarke-Wright + 2-Opt CVRP in `< 1 ms` with live km delta telemetry.
-- **Full-Shift Animated Playback Scrub Bar (`08:00 -> 17:00`):** Scrub smoothly across `0%..100%` of the 9-hour delivery shift to inspect truck positions, completed stops, cumulative diesel fuel burn, CO2e emissions, and cold-chain thermal histories at any exact minute.
-- **Interactive Geofence Radius Editor & Live Entry/Exit Stream:** Click any corridor geofence (`Song Than Depot`, `Cat Lai Port`, `CBD District 1`, `Amata Industrial`) directly on the map to adjust its perimeter (`1.5 km – 8.0 km`) live and stream real-time `ENTER` / `EXIT` events.
-- **Dispatcher Manual Stop Reorder Override:** Move stops Up/Down inside a truck's Stop Manifest to compare **Dispatcher Manual Override km** vs **CVRP Optimal km** in real time, with 1-click restoration to the mathematically optimal route.
-- **Enterprise Exports & Security Hygiene:** Formula-injection-safe (`= + - @`) UTF-8 BOM CSV sheets, ERP/TMS JSON payloads, lazy-loaded printable A4 Driver Dispatch Manifests, EN/VI localization, Daylight + Nautical Night themes, and strict CSP + Referrer-Policy headers (zero `dangerouslySetInnerHTML`, zero `innerHTML`, zero `eval`).
+### Frontend Cartographic Control Room & Lazy Analytics Labs (`src/`)
+- **Live Cold-Chain Thermal Excursion & Spoilage Risk Lab (`coldChainThermalEngine.ts` + lazy `ColdChainThermalPanel.tsx`):**
+  - Integrates Newton's Law of Heating/Cooling across a 9-hour delivery shift (`08:00–17:00`) for **`-18°C Frozen Pharma/Seafood`**, **`+2°C–+8°C Vaccine Biologics`**, and **`+12°C Fresh Produce`** under tropical Ho Chi Minh City ambient heat (`24–42°C`, default `34°C`), door-open dwell durations (`2–12 min/stop`), and 1-click fault injection (**`REEFER_FAULT`** & **`DOOR_AJAR`**).
+  - Computes exact **USP `<1079>` / ICH Q1A Mean Kinetic Temperature (MKT)** ($\Delta H / R = 10{,}000\text{ K}$), **Time-to-Breach countdown (minutes)**, **Spoilage Risk (`LOW` / `ELEVATED` / `HIGH` / `CRITICAL`)**, and **Cargo Value at Risk (VND & USD)**.
+  - Renders an interactive **SVG 9-Hour Cargo Temperature vs Safe Band Chart** with hover scrub inspection and **1-Click Emergency Nearest-Cold-Depot Reroute** (Haversine road-distance matching across 5 Southern Corridor cold hubs with rescued VND/USD mitigation telemetry).
+- **Diesel vs Electric Van Fleet Electrification & Scope-1 Carbon Comparator (`evFleetCarbonEngine.ts` + lazy `EvCarbonTradeoffLab.tsx`):**
+  - Syncs live with active CVRP optimized route kilometers (`km/day`, fleet size `5–50` vans, Petrolimex diesel `VND/L` vs Vietnam EVN commercial `VND/kWh` tariff, and urban stop-and-go regenerative braking bonus).
+  - Quantifies annual fuel/energy savings, **Scope-1 Diesel tailpipe (`2.68 kg/L`) vs Scope-2 Vietnam MONRE grid (`0.6592 kg/kWh`) CO2e abatement (tonnes/year)**, exact **5-year TCO breakeven month**, and renders an interactive **SVG 60-Month Cumulative TCO Crossover Chart** with shaded post-crossover savings wedge.
+- **Interactive Click-to-Add Delivery Stop Mode & Full-Shift Playback (`08:00 -> 17:00`):** Click anywhere on the corridor SVG map to project `(x, y) -> (lat, lng)`, drop a weighted cold-chain stop, and re-solve Clarke-Wright + 2-Opt CVRP in `< 1 ms`; scrub across the full shift timeline; edit circular & polygon geofences (`1.5–8.0 km`) live; and manually reorder stops to benchmark Dispatcher Override km vs CVRP Optimal km.
+- **Enterprise Exports & Security Hygiene:** Formula-injection-safe (`= + - @`) UTF-8 BOM CSV sheets, ERP/TMS JSON payloads, lazy-loaded printable A4 Driver Dispatch Manifests, EN/VI localization, Daylight + Nautical Night themes, and strict CSP + `Referrer-Policy` headers (zero `dangerouslySetInnerHTML`, zero `innerHTML`, zero `eval`, zero UI emojis, zero custom cursors).
 
 ### Clean Architecture `.NET 10` Backend (`backend/`)
-- **`backend/src/FleetPulse.Domain/`** — Exact WGS84 Haversine (`R = 6371.0088 km`), regional road tortuosity (`1.28x`), circular & ray-casting polygon geofence containment, Compartment-Partitioned **Clarke-Wright Parallel Savings + Inter-Route Or-1 Relocate + Intra-Route 2-Opt CVRP Solver**, and **Newton Warming Cold-Chain Breach Analyzer**.
-- **`backend/src/FleetPulse.Api/`** — Minimal API (`net10.0`) exposing:
-  - `GET /health` — Service health & runtime metadata
+- **`backend/src/FleetPulse.Domain/`** — Exact WGS84 Haversine (`R = 6371.0088 km`), regional road tortuosity (`1.28x`), circular & ray-casting polygon geofence containment, Compartment-Partitioned **Clarke-Wright Parallel Savings + Inter-Route Or-1 Relocate + Intra-Route 2-Opt CVRP Solver**, **Newton Cold-Chain Thermal Excursion & USP `<1079>` MKT Simulator**, and **Diesel vs EV 60-Month TCO & Scope-1/Scope-2 Analyzer**.
+- **`backend/src/FleetPulse.Api/`** — Minimal API (`net10.0`, `TreatWarningsAsErrors=true`) exposing:
+  - `GET /health` — Service health & runtime metadata (`3.0.0`)
   - `POST /api/v1/routes/optimize` — FIFO Baseline vs CVRP Optimized routes, km/fuel/CO2e/USD/VND savings & solve time ms
   - `POST /api/v1/telemetry/ingest` — Live GPS + reefer temperature ingestion with geofence `ENTER`/`EXIT` events & breach severity
   - `GET /api/v1/fleet/summary` — Live fleet health, cold-chain compliance counts, and recent geofence events
-- **`backend/tests/FleetPulse.Api.Tests/`** — 20 xUnit + `WebApplicationFactory<Program>` unit and HTTP integration tests.
+  - `POST /api/v1/coldchain/thermal-simulate` — 9-hour Newton thermal excursion curve, USP MKT, Time-to-Breach, Spoilage Risk & Nearest Cold-Depot Reroute ROI
+  - `POST /api/v1/fleet/electrification-roi` — Diesel vs EV 60-month cumulative TCO crossover, breakeven month & Scope-1 vs Scope-2 CO2e abatement
+- **`backend/tests/FleetPulse.Api.Tests/`** — **34** xUnit + `WebApplicationFactory<Program>` unit and HTTP integration tests.
 
 ---
 
@@ -71,22 +77,22 @@ fleetpulse-gis/
 │   ├── FleetPulse.sln
 │   ├── Dockerfile
 │   ├── src/
-│   │   ├── FleetPulse.Domain/          # Geodesy, CVRP Solver, Cold-Chain Physics
+│   │   ├── FleetPulse.Domain/          # Geodesy, CVRP Solver, Cold-Chain USP MKT, EV TCO Analyzer
 │   │   └── FleetPulse.Api/             # .NET 10 Minimal API & Thread-Safe Fleet Store
 │   └── tests/
-│       └── FleetPulse.Api.Tests/       # 20 xUnit + WebApplicationFactory Tests
+│       └── FleetPulse.Api.Tests/       # 34 xUnit + WebApplicationFactory Tests
 ├── deploy/
 │   ├── nginx.conf                      # SPA + /api reverse proxy + CSP headers
 │   ├── mosquitto.conf                  # MQTT broker (:1883 / :9001)
 │   └── timescaledb-init.sql            # TimescaleDB hypertables + PostGIS GIST DDL
 ├── docs/
-│   ├── openapi.yaml                    # OpenAPI 3.1.0 specification
+│   ├── openapi.yaml                    # OpenAPI 3.1.0 specification (v3.0.0)
 │   ├── ADR-001-CVRP-ClarkeWright-2Opt.md
 │   └── ADR-002-MQTT-ColdChain-Telemetry.md
 ├── src/
-│   ├── components/                     # Daylight SVG Map, Playback Bar, Geofence Editor, Lazy A4/Charts
+│   ├── components/                     # Daylight SVG Map, Playback Bar, Lazy Thermal Lab & EV Lab
 │   ├── data/                           # Southern Vietnam Corridor Geometry & 24-Stop Benchmark
-│   ├── engines/                        # 6 Pure-TS Engines + 93 Vitest Unit Tests
+│   ├── engines/                        # 8 Pure-TS Engines + 118 Vitest Unit Tests
 │   └── i18n/                           # Full EN / VI Localization
 ├── Dockerfile                          # Multi-stage Node 22 -> Nginx 1.27 Frontend
 └── docker-compose.yml                  # 5-Service Stack (web + api + timescaledb + redis + mosquitto)
@@ -102,7 +108,8 @@ docker compose up --build
 ```
 - Control Room UI: `http://localhost:4173`
 - `.NET 10` API Health: `http://localhost:8080/health`
-- Fleet Summary API: `http://localhost:8080/api/v1/fleet/summary`
+- Cold-Chain Thermal API: `POST http://localhost:8080/api/v1/coldchain/thermal-simulate`
+- EV Electrification ROI API: `POST http://localhost:8080/api/v1/fleet/electrification-roi`
 - MQTT Broker: `mqtt://localhost:1883` (WebSockets `:9001`)
 
 ### 2. Local Standalone Development & Verification
@@ -119,14 +126,14 @@ dotnet run --project backend/src/FleetPulse.Api/FleetPulse.Api.csproj
 
 ---
 
-## Verification & Bundle Benchmarks
+## Verification & Bundle Benchmarks (v3.0.0)
 
 | Verification Gate | Result | Details |
 | :--- | :--- | :--- |
-| **Frontend Unit Tests (`npm test`)** | **93 / 93 PASSED** | 6 Vitest suites (`geoMath`, `vrpSolver`, `fleetTelemetry`, `dispatchExport`, `geofenceLog`, `shiftPlayback`) |
-| **Backend Tests (`dotnet test`)** | **20 / 20 PASSED** | `.NET 10.0` xUnit + `WebApplicationFactory<Program>`, `0` warnings (`TreatWarningsAsErrors=true`) |
-| **Production Bundle (`npm run build`)** | **0 Errors** | `index` 102.19 kB (25.45 kB gz) · `vendor-react` 223.05 kB · `engine-telemetry` 32.27 kB · `engine-vrp` 14.32 kB · Lazy `A4PrintManifest` 7.25 kB · Lazy `GeofenceEditorCard` 4.72 kB · Lazy `ThermalChart` 3.18 kB |
-| **Playwright E2E (`1440x900` & `390x844`)** | **100% GREEN** | `0` console errors, `0` page errors, `0` failed requests, `0px` horizontal overflow across desktop & mobile; verified Click-to-Add Stop (`+4.5 km` CVRP re-opt), Geofence Slider (`1.5–7.8 km` live `ENTER`/`EXIT`), Playback Scrub (`08:00->17:00`), and Manual Stop Reorder Override |
+| **Gate 1 · Frontend Unit Tests (`npm test`)** | **118 / 118 PASSED** | 8 Vitest suites (`geoMath`, `vrpSolver`, `fleetTelemetry`, `dispatchExport`, `geofenceLog`, `shiftPlayback`, `coldChainThermal`, `evFleetCarbon`) |
+| **Gate 2 · Production Bundle (`npm run build`)** | **0 Errors (`index` < 110 kB)** | `index` **93.78 kB** (21.72 kB gz) · `vendor-react` 223.05 kB · `engine-telemetry` 32.27 kB · `corridor-data` 19.06 kB · `engine-vrp` 14.32 kB · `i18n-locales` 10.88 kB · Lazy `ColdChainThermalPanel` 15.20 kB · Lazy `EvCarbonTradeoffLab` 13.05 kB · Lazy `engine-coldchain` 6.52 kB · Lazy `engine-evcarbon` 2.71 kB · Lazy `A4PrintManifest` 7.29 kB · Lazy `GeofenceEditorCard` 4.75 kB · Lazy `ThermalChart` 3.18 kB |
+| **Gate 3 · Backend Tests (`dotnet test`)** | **34 / 34 PASSED** | `.NET 10.0` xUnit + `WebApplicationFactory<Program>`, `0` warnings (`TreatWarningsAsErrors=true`) covering CVRP, Telemetry/Geofences, Cold-Chain Thermal Simulation & EV Electrification ROI |
+| **Gate 4 · Playwright E2E (`1440x900` & `390x844`)** | **100% GREEN** | `0` console errors, `0` page errors, `0` failed requests, `0px` horizontal overflow on desktop & mobile; verified `REEFER_FAULT` live shift (`MKT +4.9°C -> +21.1°C`, `Time-to-Breach 25 min`, `CRITICAL` alert & Emergency Cold-Depot Reroute), EV 60-Mo TCO Crossover SVG (`Month 25`, `15 -> 35` van live scaling `182.4 t -> 425.6 t CO2e/yr`), Click-to-Add CVRP map (`-28.6%`), Strict CSP & zero emojis |
 
 ---
 

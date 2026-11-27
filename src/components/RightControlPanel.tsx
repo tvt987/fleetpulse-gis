@@ -24,8 +24,10 @@ import {
 } from './Icons';
 
 const ThermalChart = lazy(() => import('./ThermalChart'));
+const ColdChainThermalPanel = lazy(() => import('./ColdChainThermalPanel'));
+const EvCarbonTradeoffLab = lazy(() => import('./EvCarbonTradeoffLab'));
 
-export type RightPanelTab = 'optimizer' | 'manifest' | 'carbon';
+export type RightPanelTab = 'optimizer' | 'manifest' | 'thermal' | 'carbon';
 
 interface RightControlPanelProps {
   state: FleetSimulationState;
@@ -43,6 +45,13 @@ interface RightControlPanelProps {
   onReorderStop: (vehicleId: string, fromIndex: number, toIndex: number) => void;
   onRestoreOptimal: (vehicleId: string) => void;
   onRepairCompressor: (vehicleId: string) => void;
+  onEmergencyColdDepotReroute?: (
+    depotName: string,
+    depotCode: string,
+    etaMin: number,
+    profileCode: string,
+    rescuedUsd: number,
+  ) => void;
   onExportCsv: () => void;
   onExportJson: () => void;
   onOpenPrintPreview: () => void;
@@ -64,6 +73,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   onReorderStop,
   onRestoreOptimal,
   onRepairCompressor,
+  onEmergencyColdDepotReroute,
   onExportCsv,
   onExportJson,
   onOpenPrintPreview,
@@ -114,7 +124,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
       {/* Segmented Navigation Tabs */}
       <div className={`p-2 border-b shrink-0 ${divider}`}>
         <div
-          className={`grid grid-cols-3 gap-1 p-1 rounded-xl ${
+          className={`grid grid-cols-4 gap-1 p-1 rounded-xl ${
             nightMap ? 'bg-[#0B1220]' : 'bg-[#F1F5F9]'
           }`}
         >
@@ -122,6 +132,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             [
               ['optimizer', t.tabOptimizer],
               ['manifest', t.tabManifest],
+              ['thermal', t.tabThermalLab],
               ['carbon', t.tabCarbonSla],
             ] as const
           ).map(([tabKey, label]) => {
@@ -132,7 +143,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 type="button"
                 onClick={() => onChangeTab(tabKey)}
                 data-testid={`right-tab-${tabKey}`}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer truncate ${
+                className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer truncate ${
                   active
                     ? nightMap
                       ? 'bg-[#1E293B] text-[#FFFFFF] shadow-xs'
@@ -710,9 +721,51 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
           </>
         )}
 
-        {/* ================= TAB 3: CARBON ESG & SLA LEDGER ================= */}
+        {/* ================= TAB 3: LIVE COLD-CHAIN THERMAL EXCURSION LAB (v3.0 LAZY) ================= */}
+        {activeTab === 'thermal' && (
+          <Suspense
+            fallback={
+              <div className={`p-4 rounded-xl border h-[260px] flex items-center justify-center text-xs ${cardBg} ${muted}`}>
+                Loading Cold-Chain Thermal Lab...
+              </div>
+            }
+          >
+            <ColdChainThermalPanel
+              lang={lang}
+              nightMap={nightMap}
+              selectedVehiclePlate={selectedSpec.plate}
+              selectedVehiclePosition={selectedLive?.position ?? state.depot.position}
+              onEmergencyColdDepotReroute={(depot, profileCode, rescuedUsd) => {
+                onEmergencyColdDepotReroute?.(
+                  depot.name,
+                  depot.code,
+                  depot.etaMin,
+                  profileCode,
+                  rescuedUsd,
+                );
+              }}
+            />
+          </Suspense>
+        )}
+
+        {/* ================= TAB 4: EV ELECTRIFICATION & CARBON ESG LEDGER ================= */}
         {activeTab === 'carbon' && (
           <>
+            <Suspense
+              fallback={
+                <div className={`p-4 rounded-xl border h-[260px] flex items-center justify-center text-xs ${cardBg} ${muted}`}>
+                  Loading EV Fleet Electrification Lab...
+                </div>
+              }
+            >
+              <EvCarbonTradeoffLab
+                lang={lang}
+                nightMap={nightMap}
+                activeCvrpTotalKm={state.optimizedSolution.totalDistanceKm}
+                activeVehicleCount={state.optimizedSolution.activeVehicleCount}
+              />
+            </Suspense>
+
             <div className={`p-3 rounded-xl border ${cardBg}`}>
               <h2 className="text-xs font-extrabold flex items-center gap-1.5 mb-2.5">
                 <LeafIcon className="w-4 h-4 text-[#0D9488]" />

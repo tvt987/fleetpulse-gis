@@ -28,7 +28,7 @@ app.MapGet("/health", () => Results.Ok(new
 {
     status = "healthy",
     service = "FleetPulse.Api",
-    version = "2.0.0",
+    version = "3.0.0",
     runtime = $".NET {Environment.Version.Major}.{Environment.Version.Minor}",
     timestampUtc = DateTimeOffset.UtcNow,
 }));
@@ -122,6 +122,121 @@ app.MapPost("/api/v1/telemetry/ingest", (TelemetryIngestRequest? request, FleetS
 
 app.MapGet("/api/v1/fleet/summary", (FleetStateStore store) =>
     Results.Ok(store.GetSummary()));
+
+app.MapPost("/api/v1/coldchain/thermal-simulate", (ColdChainThermalSimulateRequest? request) =>
+{
+    if (request is null)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["request"] = ["Thermal simulation request payload is required."],
+        });
+    }
+
+    var errors = new Dictionary<string, string[]>();
+    if (request.AmbientTempC is < -20 or > 65)
+    {
+        errors["ambientTempC"] = ["Ambient temperature must be between -20 and 65 degrees C."];
+    }
+
+    if (request.DoorOpenMinPerStop is < 0 or > 30)
+    {
+        errors["doorOpenMinPerStop"] = ["Door-open dwell duration must be between 0 and 30 minutes."];
+    }
+
+    if (request.StopCount is < 0 or > 24)
+    {
+        errors["stopCount"] = ["StopCount must be between 0 and 24."];
+    }
+
+    if (request.ShiftDurationMin is < 60 or > 1440)
+    {
+        errors["shiftDurationMin"] = ["ShiftDurationMin must be between 60 and 1440 minutes."];
+    }
+
+    if (request.StepMin is < 1 or > 30)
+    {
+        errors["stepMin"] = ["StepMin must be between 1 and 30 minutes."];
+    }
+
+    if (request.CargoValueVnd is <= 0)
+    {
+        errors["cargoValueVnd"] = ["CargoValueVnd must be strictly positive when supplied."];
+    }
+
+    if (request.VehiclePosition is { } pos && (pos.Lat is < -90 or > 90 || pos.Lng is < -180 or > 180))
+    {
+        errors["vehiclePosition"] = ["VehiclePosition must contain valid WGS84 latitude [-90,90] and longitude [-180,180]."];
+    }
+
+    if (errors.Count > 0)
+    {
+        return Results.ValidationProblem(errors);
+    }
+
+    var simulation = ColdChainThermalSimulator.Simulate(request);
+    return Results.Ok(simulation);
+});
+
+app.MapPost("/api/v1/fleet/electrification-roi", (FleetElectrificationRoiRequest? request) =>
+{
+    if (request is null)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["request"] = ["Electrification ROI request payload is required."],
+        });
+    }
+
+    var errors = new Dictionary<string, string[]>();
+    if (request.FleetSize is < 1 or > 500)
+    {
+        errors["fleetSize"] = ["FleetSize must be between 1 and 500 vans."];
+    }
+
+    if (request.DailyKmPerVan is < 10 or > 1000)
+    {
+        errors["dailyKmPerVan"] = ["DailyKmPerVan must be between 10 and 1000 km."];
+    }
+
+    if (request.OperatingDaysPerYear is < 100 or > 365)
+    {
+        errors["operatingDaysPerYear"] = ["OperatingDaysPerYear must be between 100 and 365."];
+    }
+
+    if (request.DieselPriceVndPerLiter is < 5_000 or > 100_000)
+    {
+        errors["dieselPriceVndPerLiter"] = ["DieselPriceVndPerLiter must be between 5,000 and 100,000 VND."];
+    }
+
+    if (request.EvnTariffVndPerKwh is < 500 or > 20_000)
+    {
+        errors["evnTariffVndPerKwh"] = ["EvnTariffVndPerKwh must be between 500 and 20,000 VND."];
+    }
+
+    if (request.UrbanRegenBonusPct is < 0 or > 40)
+    {
+        errors["urbanRegenBonusPct"] = ["UrbanRegenBonusPct must be between 0% and 40%."];
+    }
+
+    if (request.DieselCapexVndPerVan <= 0 || request.EvCapexVndPerVan <= 0)
+    {
+        errors["capex"] = ["Vehicle CapEx values must be strictly positive."];
+    }
+
+    if (request.VnGridEmissionFactorKgPerKwh is < 0 or > 2.0)
+    {
+        errors["vnGridEmissionFactorKgPerKwh"] = ["VnGridEmissionFactorKgPerKwh must be between 0 and 2.0 kg CO2e/kWh."];
+    }
+
+    if (errors.Count > 0)
+    {
+        return Results.ValidationProblem(errors);
+    }
+
+    var roi = FleetElectrificationAnalyzer.Evaluate(request);
+    return Results.Ok(roi);
+});
 
 app.Run();
 

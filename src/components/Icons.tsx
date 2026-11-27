@@ -239,3 +239,17 @@ export const ArrowDownIcon: React.FC<IconProps> = ({ className = 'w-3 h-3' }) =>
     <path d="m6 9 6 6 6-6" />
   </svg>
 );
+
+export const BatteryBoltIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <rect x="2" y="7" width="16" height="10" rx="2" />
+    <line x1="22" y1="11" x2="22" y2="13" />
+    <path d="M11 9.5 8.5 12h3l-1.5 2.5" />
+  </svg>
+);
+
+export const NavigationAlertIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <polygon points="3 11 22 2 13 21 11 13 3 11" />
+  </svg>
+);

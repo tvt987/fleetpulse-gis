@@ -1,13 +1,15 @@
 openapi: 3.1.0
 info:
   title: FleetPulse GIS API
-  version: 2.0.0
-  summary: Real-Time Fleet Telemetry, Capacitated Vehicle Routing (CVRP) & Cold-Chain IoT Dispatch API
+  version: 3.0.0
+  summary: Enterprise Last-Mile CVRP, Cold-Chain Thermal Excursion & Carbon-Efficient EV Fleet Optimizer API
   description: |
-    Production .NET 10 Minimal API powering the FleetPulse GIS control room across the
+    Production .NET 10 Minimal API powering the FleetPulse GIS v3.0 control room across the
     Southern Vietnam logistics corridor (Ho Chi Minh City, Binh Duong, Dong Nai).
     Provides deterministic Clarke-Wright + 2-Opt CVRP optimization, real-time GPS & reefer
-    telemetry ingestion with spatial geofence transition diffing, and live fleet summaries.
+    telemetry ingestion with spatial geofence transition diffing, 9-hour Newton Cold-Chain
+    Thermal Excursion & USP <1079> Mean Kinetic Temperature (MKT) simulation, and Diesel vs
+    Electric Van 60-month TCO crossover & Scope-1/Scope-2 CO2e abatement analytics.
   contact:
     name: Truong Van Tinh
     url: https://github.com/tvt987/fleetpulse-gis
@@ -23,6 +25,10 @@ tags:
     description: Capacitated Vehicle Routing Problem (CVRPTW-CC) solver endpoints
   - name: Telemetry
     description: Real-time GPS, geofence transition, and cold-chain reefer ingestion
+  - name: ColdChain
+    description: 9-hour Newton thermal ingress, USP <1079> MKT, spoilage risk & emergency cold-depot rerouting
+  - name: Electrification
+    description: Diesel vs Electric van 60-month TCO crossover & Scope-1/Scope-2 carbon abatement
 paths:
   /health:
     get:
@@ -39,9 +45,9 @@ paths:
               example:
                 status: healthy
                 service: FleetPulse.Api
-                version: 2.0.0
+                version: 3.0.0
                 runtime: ".NET 10.0"
-                timestampUtc: "2026-11-28T01:00:00Z"
+                timestampUtc: "2026-11-28T03:45:00Z"
 
   /api/v1/routes/optimize:
     post:
@@ -158,6 +164,82 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FleetSummaryResponse"
+
+  /api/v1/coldchain/thermal-simulate:
+    post:
+      tags: [ColdChain]
+      operationId: simulateColdChainThermal
+      summary: Simulate 9-hour cold-chain thermal excursion, USP <1079> MKT & spoilage risk
+      description: |
+        Integrates Newton's Law of Heating/Cooling at 1-minute internal sub-steps across a 9-hour
+        shift for Frozen Pharma/Seafood (-18C), Vaccine Biologics (+2C..+8C), or Fresh Produce (+12C)
+        under tropical ambient temperatures, door-open stop durations, REEFER_FAULT / DOOR_AJAR
+        fault injections, and optional 1-click Emergency Nearest-Cold-Depot reroute mitigation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ColdChainThermalSimulateRequest"
+            example:
+              profile: VaccineBiologics
+              ambientTempC: 34.0
+              doorOpenMinPerStop: 6.0
+              stopCount: 6
+              faultMode: ReeferFault
+              faultStartMin: 180
+              shiftDurationMin: 540
+              stepMin: 5
+              emergencyReroute: false
+      responses:
+        "200":
+          description: Complete 9-hour temperature curve, USP MKT, time-to-breach, spoilage risk, and nearest cold-depot rescue plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ColdChainThermalSimulateResponse"
+        "400":
+          description: Validation error (out-of-range ambient temperature, door duration, or coordinates)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblemDetails"
+
+  /api/v1/fleet/electrification-roi:
+    post:
+      tags: [Electrification]
+      operationId: evaluateFleetElectrificationRoi
+      summary: Evaluate Diesel vs Electric Van 60-month TCO crossover & Scope-1/Scope-2 CO2e abatement
+      description: |
+        Compares commercial Diesel delivery vans against Electric Cargo Vans across active CVRP
+        daily route kilometers, Vietnam EVN commercial kWh tariffs, urban regenerative braking bonus,
+        and IPCC Scope-1 (2.68 kg/L) vs Vietnam MONRE Scope-2 grid emission factor (0.6592 kg/kWh).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FleetElectrificationRoiRequest"
+            example:
+              fleetSize: 15
+              dailyKmPerVan: 145.0
+              operatingDaysPerYear: 300
+              dieselPriceVndPerLiter: 21500
+              evnTariffVndPerKwh: 2850
+              urbanRegenBonusPct: 18.0
+      responses:
+        "200":
+          description: Annual savings, Scope-1 vs Scope-2 CO2e avoided, exact TCO breakeven month, and 61-point monthly TCO series
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FleetElectrificationRoiResponse"
+        "400":
+          description: Validation error (invalid fleet size, daily km, tariff, or emission factor)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblemDetails"
 
 components:
   schemas:
@@ -655,3 +737,340 @@ components:
             type: array
             items:
               type: string
+
+    ThermalCargoProfileId:
+      type: string
+      enum: [FrozenPharmaSeafood, VaccineBiologics, FreshProduce]
+
+    ThermalFaultMode:
+      type: string
+      enum: [None, ReeferFault, DoorAjar]
+
+    SpoilageRiskLevel:
+      type: string
+      enum: [Low, Elevated, High, Critical]
+
+    ColdChainThermalSimulateRequest:
+      type: object
+      properties:
+        profile:
+          $ref: "#/components/schemas/ThermalCargoProfileId"
+        ambientTempC:
+          type: number
+          default: 34.0
+          minimum: -20
+          maximum: 65
+        doorOpenMinPerStop:
+          type: number
+          default: 6.0
+          minimum: 0
+          maximum: 30
+        stopCount:
+          type: integer
+          default: 6
+          minimum: 0
+          maximum: 24
+        faultMode:
+          $ref: "#/components/schemas/ThermalFaultMode"
+        faultStartMin:
+          type: integer
+          default: 180
+        shiftDurationMin:
+          type: integer
+          default: 540
+          minimum: 60
+          maximum: 1440
+        stepMin:
+          type: integer
+          default: 5
+          minimum: 1
+          maximum: 30
+        cargoValueVnd:
+          type: ["integer", "null"]
+          format: int64
+        vehiclePosition:
+          $ref: "#/components/schemas/LatLng"
+        emergencyReroute:
+          type: boolean
+          default: false
+
+    ThermalTimePoint:
+      type: object
+      required: [minute, hourOffset, clockLabel, tempC, doorOpen, faultActive, excursion, criticalBreach, reroutedToDepot]
+      properties:
+        minute:
+          type: integer
+        hourOffset:
+          type: number
+        clockLabel:
+          type: string
+        tempC:
+          type: number
+        doorOpen:
+          type: boolean
+        faultActive:
+          type: boolean
+        excursion:
+          type: boolean
+        criticalBreach:
+          type: boolean
+        reroutedToDepot:
+          type: boolean
+
+    NearestColdDepotMatch:
+      type: object
+      required: [depotId, code, name, district, position, roadDistanceKm, etaMin]
+      properties:
+        depotId:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        district:
+          type: string
+        position:
+          $ref: "#/components/schemas/LatLng"
+        roadDistanceKm:
+          type: number
+        etaMin:
+          type: integer
+
+    ColdChainThermalSimulateResponse:
+      type: object
+      required: [profile, profileCode, setpointC, minSafeC, maxSafeC, criticalBreachC, meanKineticTempC, arithmeticMeanTempC, peakTempC, excursionMinutes, criticalBreachMinutes, spoilageRiskPct, spoilageRiskLevel, cargoValueTotalVnd, cargoValueAtRiskVnd, nearestColdDepot, emergencyRerouted, points]
+      properties:
+        profile:
+          $ref: "#/components/schemas/ThermalCargoProfileId"
+        profileCode:
+          type: string
+        setpointC:
+          type: number
+        minSafeC:
+          type: number
+        maxSafeC:
+          type: number
+        criticalBreachC:
+          type: number
+        ambientTempC:
+          type: number
+        doorOpenMinPerStop:
+          type: number
+        faultMode:
+          $ref: "#/components/schemas/ThermalFaultMode"
+        faultStartMin:
+          type: integer
+        shiftDurationMin:
+          type: integer
+        meanKineticTempC:
+          type: number
+        arithmeticMeanTempC:
+          type: number
+        peakTempC:
+          type: number
+        minTempC:
+          type: number
+        finalTempC:
+          type: number
+        excursionMinutes:
+          type: integer
+        criticalBreachMinutes:
+          type: integer
+        timeToBreachMin:
+          type: ["integer", "null"]
+        firstBreachMinute:
+          type: ["integer", "null"]
+        spoilageRiskPct:
+          type: number
+        spoilageRiskLevel:
+          $ref: "#/components/schemas/SpoilageRiskLevel"
+        cargoValueTotalVnd:
+          type: integer
+          format: int64
+        cargoValueTotalUsd:
+          type: integer
+          format: int64
+        cargoValueAtRiskVnd:
+          type: integer
+          format: int64
+        cargoValueAtRiskUsd:
+          type: integer
+          format: int64
+        nearestColdDepot:
+          $ref: "#/components/schemas/NearestColdDepotMatch"
+        emergencyRerouted:
+          type: boolean
+        rerouteArrivalMinute:
+          type: ["integer", "null"]
+        mitigatedValueRescuedVnd:
+          type: integer
+          format: int64
+        mitigatedValueRescuedUsd:
+          type: integer
+          format: int64
+        mitigatedBreachMinutesAvoided:
+          type: integer
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/ThermalTimePoint"
+
+    FleetElectrificationRoiRequest:
+      type: object
+      properties:
+        fleetSize:
+          type: integer
+          default: 15
+          minimum: 1
+          maximum: 500
+        dailyKmPerVan:
+          type: number
+          default: 145.0
+          minimum: 10
+          maximum: 1000
+        operatingDaysPerYear:
+          type: integer
+          default: 300
+          minimum: 100
+          maximum: 365
+        dieselPriceVndPerLiter:
+          type: integer
+          format: int64
+          default: 21500
+        evnTariffVndPerKwh:
+          type: integer
+          format: int64
+          default: 2850
+        urbanRegenBonusPct:
+          type: number
+          default: 18.0
+          minimum: 0
+          maximum: 40
+        dieselConsumptionLPer100Km:
+          type: number
+          default: 15.5
+        evBaseConsumptionKwhPer100Km:
+          type: number
+          default: 34.0
+        dieselCapexVndPerVan:
+          type: integer
+          format: int64
+          default: 820000000
+        evCapexVndPerVan:
+          type: integer
+          format: int64
+          default: 1180000000
+        dieselMaintenanceVndPerKm:
+          type: integer
+          format: int64
+          default: 1450
+        evMaintenanceVndPerKm:
+          type: integer
+          format: int64
+          default: 620
+        vnGridEmissionFactorKgPerKwh:
+          type: number
+          default: 0.6592
+
+    MonthlyTcoPoint:
+      type: object
+      required: [month, dieselCumulativeVnd, evCumulativeVnd, dieselCumulativeUsd, evCumulativeUsd, netSavingsVnd]
+      properties:
+        month:
+          type: integer
+        dieselCumulativeVnd:
+          type: integer
+          format: int64
+        evCumulativeVnd:
+          type: integer
+          format: int64
+        dieselCumulativeUsd:
+          type: integer
+          format: int64
+        evCumulativeUsd:
+          type: integer
+          format: int64
+        netSavingsVnd:
+          type: integer
+          format: int64
+
+    FleetElectrificationRoiResponse:
+      type: object
+      required: [fleetSize, dailyKmPerVan, annualFleetKm, effectiveEvKwhPer100Km, annualFuelEnergySavingsVnd, annualScope1DieselCo2eTonnes, annualScope2EvGridCo2eTonnes, annualNetCo2eAvoidedTonnes, fiveYearNetTcoSavingsVnd, monthlySeries]
+      properties:
+        fleetSize:
+          type: integer
+        dailyKmPerVan:
+          type: number
+        operatingDaysPerYear:
+          type: integer
+        annualFleetKm:
+          type: integer
+          format: int64
+        dieselConsumptionLPer100Km:
+          type: number
+        effectiveEvKwhPer100Km:
+          type: number
+        urbanRegenBonusPct:
+          type: number
+        annualDieselLiters:
+          type: number
+        annualEvKwh:
+          type: number
+        annualDieselFuelCostVnd:
+          type: integer
+          format: int64
+        annualEvEnergyCostVnd:
+          type: integer
+          format: int64
+        annualFuelEnergySavingsVnd:
+          type: integer
+          format: int64
+        annualFuelEnergySavingsUsd:
+          type: integer
+          format: int64
+        annualMaintenanceSavingsVnd:
+          type: integer
+          format: int64
+        annualTotalOpexSavingsVnd:
+          type: integer
+          format: int64
+        annualTotalOpexSavingsUsd:
+          type: integer
+          format: int64
+        annualScope1DieselCo2eTonnes:
+          type: number
+        annualScope2EvGridCo2eTonnes:
+          type: number
+        annualNetCo2eAvoidedTonnes:
+          type: number
+        fiveYearNetCo2eAvoidedTonnes:
+          type: number
+        co2ReductionPct:
+          type: number
+        capexPremiumTotalVnd:
+          type: integer
+          format: int64
+        capexPremiumTotalUsd:
+          type: integer
+          format: int64
+        breakevenMonth:
+          type: ["integer", "null"]
+        breakevenExactMonth:
+          type: ["number", "null"]
+        fiveYearDieselTcoVnd:
+          type: integer
+          format: int64
+        fiveYearEvTcoVnd:
+          type: integer
+          format: int64
+        fiveYearNetTcoSavingsVnd:
+          type: integer
+          format: int64
+        fiveYearNetTcoSavingsUsd:
+          type: integer
+          format: int64
+        monthlySeries:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonthlyTcoPoint"

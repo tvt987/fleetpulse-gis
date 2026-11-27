@@ -248,6 +248,31 @@ export const App: React.FC = () => {
     setSimState((prev) => repairReeferCompressor(prev, vehicleId));
   }, []);
 
+  const handleEmergencyColdDepotReroute = useCallback(
+    (
+      depotName: string,
+      depotCode: string,
+      etaMin: number,
+      profileCode: string,
+      rescuedUsd: number,
+    ) => {
+      setSimState((prev) => ({
+        ...prev,
+        eventLog: [
+          {
+            id: `evt-cold-reroute-${Math.round(prev.simTimeSec)}-${depotCode}`,
+            simTimeSec: prev.simTimeSec,
+            kind: 'COLD_CHAIN_BREACH' as const,
+            message: `Emergency Cold-Depot Reroute (${profileCode}) -> ${depotName} (${depotCode}, ETA ${etaMin} min, ~$${rescuedUsd.toLocaleString()} cargo rescued).`,
+            messageVi: `Chuyển tuyến khẩn chuỗi lạnh (${profileCode}) -> ${depotName} (${depotCode}, ETA ${etaMin} phút, cứu ~$${rescuedUsd.toLocaleString()} hàng hóa).`,
+          },
+          ...prev.eventLog,
+        ].slice(0, 24),
+      }));
+    },
+    [],
+  );
+
   const handleAddCustomStop = useCallback((input: CustomStopInput) => {
     setDeltaDismissedId(null);
     setSimState((prev) => addCustomStopAndReoptimize(prev, input));
@@ -504,6 +529,7 @@ export const App: React.FC = () => {
                   onReorderStop={handleReorderStop}
                   onRestoreOptimal={handleRestoreOptimal}
                   onRepairCompressor={handleRepairCompressor}
+                  onEmergencyColdDepotReroute={handleEmergencyColdDepotReroute}
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
                   onOpenPrintPreview={() => setPrintModalOpen(true)}
@@ -558,6 +584,7 @@ export const App: React.FC = () => {
                   onReorderStop={handleReorderStop}
                   onRestoreOptimal={handleRestoreOptimal}
                   onRepairCompressor={handleRepairCompressor}
+                  onEmergencyColdDepotReroute={handleEmergencyColdDepotReroute}
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
                   onOpenPrintPreview={() => setPrintModalOpen(true)}

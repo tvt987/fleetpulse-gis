@@ -70,6 +70,7 @@ export interface Translations {
   // Right Panel
   tabOptimizer: string;
   tabManifest: string;
+  tabThermalLab: string;
   tabCarbonSla: string;
   cvrpTitle: string;
   cvrpSubtitle: string;
@@ -233,9 +234,10 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     legendBreach: 'Cold Breach',
     collapsePanel: 'Collapse panel',
     expandPanel: 'Expand panel',
-    tabOptimizer: 'CVRP Optimizer',
-    tabManifest: 'Stop Manifest',
-    tabCarbonSla: 'Carbon & SLA',
+    tabOptimizer: 'CVRP',
+    tabManifest: 'Manifest',
+    tabThermalLab: 'Thermal',
+    tabCarbonSla: 'EV & ESG',
     cvrpTitle: 'Clarke-Wright + 2-Opt Optimizer',
     cvrpSubtitle: 'Capacity (kg / m³), cold-chain class & delivery time windows',
     beforeBaseline: 'Before · Baseline FIFO',
@@ -388,9 +390,10 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     legendBreach: 'Vượt Ngưỡng Lạnh',
     collapsePanel: 'Thu gọn bảng',
     expandPanel: 'Mở rộng bảng',
-    tabOptimizer: 'Tối Ưu CVRP',
-    tabManifest: 'Lộ Trình Điểm',
-    tabCarbonSla: 'Carbon & SLA',
+    tabOptimizer: 'CVRP',
+    tabManifest: 'Lộ Trình',
+    tabThermalLab: 'Chuỗi Lạnh',
+    tabCarbonSla: 'EV & ESG',
     cvrpTitle: 'Bộ Giải Clarke-Wright + 2-Opt',
     cvrpSubtitle: 'Ràng buộc tải trọng (kg/m³), khoang lạnh & khung giờ giao',
     beforeBaseline: 'Trước · FIFO Gốc',

@@ -220,3 +220,148 @@ public sealed record FleetSummaryResponse(
     IReadOnlyList<VehicleTelemetrySnapshot> Vehicles,
     IReadOnlyList<GeofenceTransitionEvent> RecentGeofenceEvents,
     DateTimeOffset GeneratedAtUtc);
+
+public enum ThermalCargoProfileId
+{
+    FrozenPharmaSeafood,
+    VaccineBiologics,
+    FreshProduce,
+}
+
+public enum ThermalFaultMode
+{
+    None,
+    ReeferFault,
+    DoorAjar,
+}
+
+public enum SpoilageRiskLevel
+{
+    Low,
+    Elevated,
+    High,
+    Critical,
+}
+
+public sealed record ColdChainThermalSimulateRequest(
+    ThermalCargoProfileId Profile = ThermalCargoProfileId.VaccineBiologics,
+    double AmbientTempC = 34.0,
+    double DoorOpenMinPerStop = 6.0,
+    int StopCount = 6,
+    ThermalFaultMode FaultMode = ThermalFaultMode.None,
+    int FaultStartMin = 180,
+    int ShiftDurationMin = 540,
+    int StepMin = 5,
+    long? CargoValueVnd = null,
+    LatLng? VehiclePosition = null,
+    bool EmergencyReroute = false);
+
+public sealed record ThermalTimePoint(
+    int Minute,
+    double HourOffset,
+    string ClockLabel,
+    double TempC,
+    bool DoorOpen,
+    bool FaultActive,
+    bool Excursion,
+    bool CriticalBreach,
+    bool ReroutedToDepot);
+
+public sealed record NearestColdDepotMatch(
+    string DepotId,
+    string Code,
+    string Name,
+    string District,
+    LatLng Position,
+    double RoadDistanceKm,
+    int EtaMin);
+
+public sealed record ColdChainThermalSimulateResponse(
+    ThermalCargoProfileId Profile,
+    string ProfileCode,
+    double SetpointC,
+    double MinSafeC,
+    double MaxSafeC,
+    double CriticalBreachC,
+    double AmbientTempC,
+    double DoorOpenMinPerStop,
+    ThermalFaultMode FaultMode,
+    int FaultStartMin,
+    int ShiftDurationMin,
+    double MeanKineticTempC,
+    double ArithmeticMeanTempC,
+    double PeakTempC,
+    double MinTempC,
+    double FinalTempC,
+    int ExcursionMinutes,
+    int CriticalBreachMinutes,
+    int? TimeToBreachMin,
+    int? FirstBreachMinute,
+    double SpoilageRiskPct,
+    SpoilageRiskLevel SpoilageRiskLevel,
+    long CargoValueTotalVnd,
+    long CargoValueTotalUsd,
+    long CargoValueAtRiskVnd,
+    long CargoValueAtRiskUsd,
+    NearestColdDepotMatch NearestColdDepot,
+    bool EmergencyRerouted,
+    int? RerouteArrivalMinute,
+    long MitigatedValueRescuedVnd,
+    long MitigatedValueRescuedUsd,
+    int MitigatedBreachMinutesAvoided,
+    IReadOnlyList<ThermalTimePoint> Points);
+
+public sealed record FleetElectrificationRoiRequest(
+    int FleetSize = 15,
+    double DailyKmPerVan = 145.0,
+    int OperatingDaysPerYear = 300,
+    long DieselPriceVndPerLiter = 21_500,
+    long EvnTariffVndPerKwh = 2_850,
+    double UrbanRegenBonusPct = 18.0,
+    double DieselConsumptionLPer100Km = 15.5,
+    double EvBaseConsumptionKwhPer100Km = 34.0,
+    long DieselCapexVndPerVan = 820_000_000,
+    long EvCapexVndPerVan = 1_180_000_000,
+    long DieselMaintenanceVndPerKm = 1_450,
+    long EvMaintenanceVndPerKm = 620,
+    double VnGridEmissionFactorKgPerKwh = 0.6592);
+
+public sealed record MonthlyTcoPoint(
+    int Month,
+    long DieselCumulativeVnd,
+    long EvCumulativeVnd,
+    long DieselCumulativeUsd,
+    long EvCumulativeUsd,
+    long NetSavingsVnd);
+
+public sealed record FleetElectrificationRoiResponse(
+    int FleetSize,
+    double DailyKmPerVan,
+    int OperatingDaysPerYear,
+    long AnnualFleetKm,
+    double DieselConsumptionLPer100Km,
+    double EffectiveEvKwhPer100Km,
+    double UrbanRegenBonusPct,
+    double AnnualDieselLiters,
+    double AnnualEvKwh,
+    long AnnualDieselFuelCostVnd,
+    long AnnualEvEnergyCostVnd,
+    long AnnualFuelEnergySavingsVnd,
+    long AnnualFuelEnergySavingsUsd,
+    long AnnualMaintenanceSavingsVnd,
+    long AnnualTotalOpexSavingsVnd,
+    long AnnualTotalOpexSavingsUsd,
+    double AnnualScope1DieselCo2eTonnes,
+    double AnnualScope2EvGridCo2eTonnes,
+    double AnnualNetCo2eAvoidedTonnes,
+    double FiveYearNetCo2eAvoidedTonnes,
+    double Co2ReductionPct,
+    long CapexPremiumTotalVnd,
+    long CapexPremiumTotalUsd,
+    int? BreakevenMonth,
+    double? BreakevenExactMonth,
+    long FiveYearDieselTcoVnd,
+    long FiveYearEvTcoVnd,
+    long FiveYearNetTcoSavingsVnd,
+    long FiveYearNetTcoSavingsUsd,
+    IReadOnlyList<MonthlyTcoPoint> MonthlySeries);

@@ -17,6 +17,15 @@ export default defineConfig({
           if (id.includes('/src/data/corridorData')) {
             return 'corridor-data';
           }
+          if (id.includes('/src/i18n/translations')) {
+            return 'i18n-locales';
+          }
+          if (id.includes('/src/engines/coldChainThermalEngine')) {
+            return 'engine-coldchain';
+          }
+          if (id.includes('/src/engines/evFleetCarbonEngine')) {
+            return 'engine-evcarbon';
+          }
           if (
             id.includes('/src/engines/vrpSolverEngine') ||
             id.includes('/src/engines/geoMathEngine')
