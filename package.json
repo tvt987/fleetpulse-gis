@@ -1,7 +1,7 @@
 {
   "name": "fleetpulse-gis",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Real-Time Fleet Telemetry, Capacitated Vehicle Routing (CVRP) & Cold-Chain IoT Dispatch Control Room",
   "type": "module",
   "scripts": {

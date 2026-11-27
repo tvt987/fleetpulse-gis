@@ -1,27 +1,36 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
 import { getActiveSolution } from '../engines/fleetTelemetryEngine';
 import type {
   ActiveRouteView,
   FleetSimulationState,
+  GeofenceEvent,
   LanguageCode,
+  VehicleTelemetryState,
 } from '../engines/types';
 import type { Translations } from '../i18n/translations';
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   DownloadIcon,
   FileCodeIcon,
   LeafIcon,
   PrinterIcon,
+  RadarIcon,
+  RotateCcwIcon,
   RouteOptimizeIcon,
   SnowflakeIcon,
   WrenchIcon,
 } from './Icons';
-import { ThermalChart } from './ThermalChart';
+
+const ThermalChart = lazy(() => import('./ThermalChart'));
 
 export type RightPanelTab = 'optimizer' | 'manifest' | 'carbon';
 
 interface RightControlPanelProps {
   state: FleetSimulationState;
+  displayVehicles: Readonly<Record<string, VehicleTelemetryState>>;
+  displayGeofenceLog: readonly GeofenceEvent[];
   t: Translations;
   lang: LanguageCode;
   nightMap: boolean;
@@ -31,6 +40,8 @@ interface RightControlPanelProps {
   onSelectVehicle: (vehicleId: string) => void;
   onOptimizeRoutes: () => void;
   onSwitchRouteView: (view: ActiveRouteView) => void;
+  onReorderStop: (vehicleId: string, fromIndex: number, toIndex: number) => void;
+  onRestoreOptimal: (vehicleId: string) => void;
   onRepairCompressor: (vehicleId: string) => void;
   onExportCsv: () => void;
   onExportJson: () => void;
@@ -39,6 +50,8 @@ interface RightControlPanelProps {
 
 export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   state,
+  displayVehicles,
+  displayGeofenceLog,
   t,
   lang,
   nightMap,
@@ -48,6 +61,8 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   onSelectVehicle,
   onOptimizeRoutes,
   onSwitchRouteView,
+  onReorderStop,
+  onRestoreOptimal,
   onRepairCompressor,
   onExportCsv,
   onExportJson,
@@ -60,10 +75,11 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   const selectedSpec =
     state.vehicleSpecs.find((v) => v.id === selectedVehicleId) ??
     state.vehicleSpecs[0];
-  const selectedLive = state.vehicles[selectedSpec.id];
+  const selectedLive = displayVehicles[selectedSpec.id] ?? state.vehicles[selectedSpec.id];
   const selectedRoute = activeSolution.routes.find(
     (r) => r.vehicleId === selectedSpec.id,
   );
+  const selectedOverride = state.manualOverrides[selectedSpec.id] ?? null;
 
   const panelBg = nightMap
     ? 'bg-[#0F172A] border-[#1E293B] text-[#F8FAFC]'
@@ -493,17 +509,84 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
               </div>
             </div>
 
-            {/* Live Cold-Chain Thermal Chart */}
-            <ThermalChart
-              coldChainClass={selectedSpec.coldChainClass}
-              samples={selectedLive.thermalHistory}
-              currentTempC={selectedLive.currentTempC}
-              compressorFault={selectedLive.compressorFault}
-              nightMap={nightMap}
-              t={t}
-            />
+            {/* Live Cold-Chain Thermal Chart (Lazy-Loaded) */}
+            <Suspense
+              fallback={
+                <div className={`p-3 rounded-xl border h-[180px] flex items-center justify-center text-xs ${cardBg} ${muted}`}>
+                  Loading thermal telemetry...
+                </div>
+              }
+            >
+              <ThermalChart
+                coldChainClass={selectedSpec.coldChainClass}
+                samples={selectedLive.thermalHistory}
+                currentTempC={selectedLive.currentTempC}
+                compressorFault={selectedLive.compressorFault}
+                nightMap={nightMap}
+                t={t}
+              />
+            </Suspense>
 
-            {/* Ordered Stop Manifest */}
+            {/* Dispatcher Manual Override vs CVRP Optimal Comparison Banner */}
+            {selectedOverride && (
+              <div
+                data-testid="manual-override-banner"
+                className={`p-2.5 rounded-xl border text-xs ${
+                  nightMap
+                    ? 'bg-[#2C1E0B] border-[#B45309] text-[#FEF3C7]'
+                    : 'bg-[#FFFBEB] border-[#FCD34D] text-[#78350F]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-tech text-[10px] font-extrabold uppercase tracking-wider">
+                    {t.manualOverrideBadge}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRestoreOptimal(selectedSpec.id)}
+                    data-testid="restore-optimal-btn"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#0D9488] hover:bg-[#0F766E] text-white text-[10px] font-bold cursor-pointer"
+                  >
+                    <RotateCcwIcon className="w-2.5 h-2.5" />
+                    {t.restoreOptimal}
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2 mt-2 font-mono-tech text-[11px]">
+                  <div>
+                    <div className="text-[9.5px] opacity-75 font-sans">
+                      {t.manualOverrideLabel}
+                    </div>
+                    <div className="font-extrabold" data-testid="manual-override-km">
+                      {selectedOverride.manualDistanceKm.toFixed(1)} km
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9.5px] opacity-75 font-sans">
+                      {t.cvrpOptimalLabel}
+                    </div>
+                    <div className="font-extrabold text-[#0D9488]" data-testid="cvrp-optimal-km">
+                      {selectedOverride.optimalDistanceKm.toFixed(1)} km
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9.5px] opacity-75 font-sans">Delta</div>
+                    <div
+                      data-testid="manual-override-delta"
+                      className={`font-extrabold ${
+                        selectedOverride.deltaKm > 0
+                          ? 'text-[#DC2626]'
+                          : 'text-[#0D9488]'
+                      }`}
+                    >
+                      {selectedOverride.deltaKm >= 0 ? '+' : ''}
+                      {selectedOverride.deltaKm.toFixed(1)} km
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Ordered Stop Manifest with Manual Up/Down Override */}
             <div className={`rounded-xl border overflow-hidden ${cardBg}`}>
               <div className={`px-3 py-2 border-b flex items-center justify-between ${divider}`}>
                 <span className="text-[11px] font-bold">{t.stopManifest}</span>
@@ -517,9 +600,16 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   const isDone = selectedLive.completedStopIds.includes(stop.id);
                   const isServicing = selectedLive.servicingStopId === stop.id;
                   const isRush = stop.priority === 'RUSH';
+                  const canMoveUp = idx > 0;
+                  const canMoveDown = idx < selectedRoute.stops.length - 1;
 
                   return (
-                    <div key={stop.id} className="p-2.5 text-xs">
+                    <div
+                      key={stop.id}
+                      data-testid={`manifest-stop-row-${idx}`}
+                      data-stop-id={stop.id}
+                      className="p-2.5 text-xs"
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-2 min-w-0">
                           <span
@@ -543,29 +633,64 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                           </div>
                         </div>
 
-                        <span
-                          className={`font-mono-tech text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                            isRush
-                              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                        <div className="flex items-center gap-1 shrink-0">
+                          <div className="inline-flex items-center rounded border border-current/15 overflow-hidden">
+                            <button
+                              type="button"
+                              disabled={!canMoveUp}
+                              onClick={() => onReorderStop(selectedSpec.id, idx, idx - 1)}
+                              data-testid={`move-stop-up-${idx}`}
+                              aria-label={t.moveStopUp}
+                              title={t.moveStopUp}
+                              className={`p-1 transition-colors ${
+                                canMoveUp
+                                  ? 'hover:bg-black/10 cursor-pointer'
+                                  : 'opacity-30 cursor-not-allowed'
+                              }`}
+                            >
+                              <ArrowUpIcon className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canMoveDown}
+                              onClick={() => onReorderStop(selectedSpec.id, idx, idx + 1)}
+                              data-testid={`move-stop-down-${idx}`}
+                              aria-label={t.moveStopDown}
+                              title={t.moveStopDown}
+                              className={`p-1 border-l border-current/15 transition-colors ${
+                                canMoveDown
+                                  ? 'hover:bg-black/10 cursor-pointer'
+                                  : 'opacity-30 cursor-not-allowed'
+                              }`}
+                            >
+                              <ArrowDownIcon className="w-3 h-3" />
+                            </button>
+                          </div>
+
+                          <span
+                            className={`font-mono-tech text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                              isRush
+                                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                                : isDone
+                                  ? 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E]'
+                                  : isServicing
+                                    ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                    : eta?.onTime
+                                      ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
+                                      : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                            }`}
+                          >
+                            {isRush
+                              ? t.rushBadge
                               : isDone
-                                ? 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E]'
+                                ? t.doneBadge
                                 : isServicing
-                                  ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                  ? t.servicingBadge
                                   : eta?.onTime
-                                    ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
-                                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
-                          }`}
-                        >
-                          {isRush
-                            ? t.rushBadge
-                            : isDone
-                              ? t.doneBadge
-                              : isServicing
-                                ? t.servicingBadge
-                                : eta?.onTime
-                                  ? t.onTimeBadge
-                                  : t.lateBadge}
-                        </span>
+                                    ? t.onTimeBadge
+                                    : t.lateBadge}
+                          </span>
+                        </div>
                       </div>
 
                       <div className={`flex items-center justify-between text-[10px] font-mono-tech mt-1.5 pl-7 ${muted}`}>
@@ -702,6 +827,52 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 </div>
                 <PrinterIcon className="w-4 h-4 text-[#2DD4BF]" />
               </button>
+            </div>
+
+            {/* Live Geofence Entry/Exit Event Stream */}
+            <div className={`p-3 rounded-xl border ${cardBg}`}>
+              <div className="flex items-center justify-between mb-2">
+                <div className="text-[11px] font-bold flex items-center gap-1.5">
+                  <RadarIcon className="w-3.5 h-3.5 text-[#0284C7]" />
+                  <span>{t.geofenceLiveStream}</span>
+                </div>
+                <span className="font-mono-tech text-[10px] font-bold text-[#0284C7]">
+                  {displayGeofenceLog.length}
+                </span>
+              </div>
+              <div className="space-y-1 max-h-36 overflow-y-auto fp-scroll">
+                {displayGeofenceLog.length === 0 ? (
+                  <div className={`text-[10px] ${muted}`}>{t.noGeofenceEvents}</div>
+                ) : (
+                  displayGeofenceLog.slice(0, 12).map((evt) => (
+                    <div
+                      key={evt.id}
+                      className={`flex items-center justify-between gap-2 text-[10px] pb-1 border-b last:border-b-0 ${divider}`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`font-mono-tech text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${
+                            evt.eventType === 'ENTER'
+                              ? 'bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4]'
+                              : 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                          }`}
+                        >
+                          {evt.eventType === 'ENTER' ? t.eventEnter : t.eventExit}
+                        </span>
+                        <span className="font-mono-tech font-bold truncate">
+                          {evt.vehiclePlate}
+                        </span>
+                        <span className={`font-mono-tech truncate ${muted}`}>
+                          {evt.geofenceCode}
+                        </span>
+                      </div>
+                      <span className={`font-mono-tech shrink-0 ${muted}`}>
+                        {formatMinutesAsClock(state.dispatchStartMin + evt.simTimeSec / 60)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
 
             {/* Live Dispatch Audit Log */}

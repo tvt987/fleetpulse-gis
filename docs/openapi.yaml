@@ -1,0 +1,657 @@
+openapi: 3.1.0
+info:
+  title: FleetPulse GIS API
+  version: 2.0.0
+  summary: Real-Time Fleet Telemetry, Capacitated Vehicle Routing (CVRP) & Cold-Chain IoT Dispatch API
+  description: |
+    Production .NET 10 Minimal API powering the FleetPulse GIS control room across the
+    Southern Vietnam logistics corridor (Ho Chi Minh City, Binh Duong, Dong Nai).
+    Provides deterministic Clarke-Wright + 2-Opt CVRP optimization, real-time GPS & reefer
+    telemetry ingestion with spatial geofence transition diffing, and live fleet summaries.
+  contact:
+    name: Truong Van Tinh
+    url: https://github.com/tvt987/fleetpulse-gis
+servers:
+  - url: http://localhost:8080
+    description: Local .NET 10 API runtime / Docker Compose
+  - url: http://localhost:4173
+    description: Nginx reverse proxy in Docker Compose
+tags:
+  - name: System
+    description: Service liveness and runtime metadata
+  - name: Routing
+    description: Capacitated Vehicle Routing Problem (CVRPTW-CC) solver endpoints
+  - name: Telemetry
+    description: Real-time GPS, geofence transition, and cold-chain reefer ingestion
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: Service health probe
+      responses:
+        "200":
+          description: Service is healthy and ready to accept traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: healthy
+                service: FleetPulse.Api
+                version: 2.0.0
+                runtime: ".NET 10.0"
+                timestampUtc: "2026-11-28T01:00:00Z"
+
+  /api/v1/routes/optimize:
+    post:
+      tags: [Routing]
+      operationId: optimizeRoutes
+      summary: Optimize fleet routes using Clarke-Wright Parallel Savings + 2-Opt CVRP
+      description: |
+        Accepts a consolidation depot, heterogeneous fleet specifications (weight kg, volume m3,
+        cold-chain compartment class), and delivery stops. Computes both a Baseline FIFO round-robin
+        plan and an optimized Clarke-Wright + Inter-Route Relocate + Intra-Route 2-Opt CVRP solution,
+        returning quantified distance, diesel fuel, CO2e (2.68 kg/L), and USD/VND savings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouteOptimizationRequest"
+            example:
+              depot:
+                id: DEPOT-ST-01
+                code: ST-COLD-HUB
+                name: Song Than Cold-Hub Consolidation Depot
+                position:
+                  lat: 10.8935
+                  lng: 106.7475
+              dispatchStartMin: 480
+              tortuosityFactor: 1.28
+              vehicles:
+                - id: VEH-F01
+                  plate: 51C-804.12
+                  driver: Nguyen Minh Tuan
+                  coldChainClass: Frozen
+                  maxWeightKg: 3800
+                  maxVolumeM3: 17.5
+                  cruiseSpeedKmh: 46
+                  fuelLitersPer100Km: 24.5
+                  targetTempC: -18.5
+              stops:
+                - id: STOP-01
+                  code: FRZ-101
+                  customerName: Cat Lai Cold Terminal Gate B
+                  district: Thu Duc / Cat Lai
+                  position:
+                    lat: 10.7615
+                    lng: 106.7918
+                  coldChainClass: Frozen
+                  weightKg: 980
+                  volumeM3: 4.4
+                  timeWindowStartMin: 495
+                  timeWindowEndMin: 760
+                  serviceDurationMin: 12
+      responses:
+        "200":
+          description: Optimization completed with FIFO vs CVRP comparison metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteOptimizationResponse"
+        "400":
+          description: Validation error (missing depot, empty vehicles/stops, or invalid tortuosity)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblemDetails"
+
+  /api/v1/telemetry/ingest:
+    post:
+      tags: [Telemetry]
+      operationId: ingestTelemetry
+      summary: Ingest live vehicle GPS and reefer temperature telemetry
+      description: |
+        Processes a vehicle GPS fix and reefer sensor packet, evaluating circular and polygon
+        geofence containment to emit real-time ENTER/EXIT transition events and assessing cold-chain
+        breach severity with 15-minute Newton warming projections.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelemetryIngestRequest"
+            example:
+              vehicleId: VEH-F01
+              plate: 51C-804.12
+              coldChainClass: Frozen
+              lat: 10.7602
+              lng: 106.7960
+              reeferTempC: -9.4
+              speedKmh: 41.2
+              doorOpen: false
+              compressorFault: true
+      responses:
+        "200":
+          description: Telemetry processed with active geofences, transition events, and thermal alert severity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelemetryIngestResponse"
+        "400":
+          description: Validation error (invalid coordinates, missing vehicleId, or out-of-range temperature)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ValidationProblemDetails"
+
+  /api/v1/fleet/summary:
+    get:
+      tags: [Telemetry]
+      operationId: getFleetSummary
+      summary: Retrieve live fleet health, cold-chain compliance, and geofence event summary
+      responses:
+        "200":
+          description: Current control-room fleet telemetry and latest optimization summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FleetSummaryResponse"
+
+components:
+  schemas:
+    LatLng:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+
+    ColdChainClass:
+      type: string
+      enum: [Frozen, Chilled, Ambient]
+
+    ThermalComplianceStatus:
+      type: string
+      enum: [Nominal, Warning, Breach]
+
+    BreachSeverity:
+      type: string
+      enum: [None, Warning, Critical]
+
+    HealthResponse:
+      type: object
+      required: [status, service, version, runtime, timestampUtc]
+      properties:
+        status:
+          type: string
+        service:
+          type: string
+        version:
+          type: string
+        runtime:
+          type: string
+        timestampUtc:
+          type: string
+          format: date-time
+
+    DepotNode:
+      type: object
+      required: [id, code, name, position]
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        position:
+          $ref: "#/components/schemas/LatLng"
+
+    VehicleSpec:
+      type: object
+      required:
+        - id
+        - plate
+        - driver
+        - coldChainClass
+        - maxWeightKg
+        - maxVolumeM3
+        - cruiseSpeedKmh
+        - fuelLitersPer100Km
+        - targetTempC
+      properties:
+        id:
+          type: string
+        plate:
+          type: string
+        driver:
+          type: string
+        coldChainClass:
+          $ref: "#/components/schemas/ColdChainClass"
+        maxWeightKg:
+          type: number
+          format: double
+        maxVolumeM3:
+          type: number
+          format: double
+        cruiseSpeedKmh:
+          type: number
+          format: double
+        fuelLitersPer100Km:
+          type: number
+          format: double
+        targetTempC:
+          type: number
+          format: double
+
+    DeliveryStop:
+      type: object
+      required:
+        - id
+        - code
+        - customerName
+        - district
+        - position
+        - coldChainClass
+        - weightKg
+        - volumeM3
+        - timeWindowStartMin
+        - timeWindowEndMin
+        - serviceDurationMin
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        customerName:
+          type: string
+        district:
+          type: string
+        position:
+          $ref: "#/components/schemas/LatLng"
+        coldChainClass:
+          $ref: "#/components/schemas/ColdChainClass"
+        weightKg:
+          type: number
+          format: double
+        volumeM3:
+          type: number
+          format: double
+        timeWindowStartMin:
+          type: integer
+        timeWindowEndMin:
+          type: integer
+        serviceDurationMin:
+          type: integer
+
+    RouteOptimizationRequest:
+      type: object
+      required: [depot, vehicles, stops]
+      properties:
+        depot:
+          $ref: "#/components/schemas/DepotNode"
+        vehicles:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/VehicleSpec"
+        stops:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/DeliveryStop"
+        dispatchStartMin:
+          type: integer
+          default: 480
+        tortuosityFactor:
+          type: number
+          format: double
+          default: 1.28
+
+    StopEtaEntry:
+      type: object
+      required: [stopId, sequence, arrivalMin, departureMin, distanceFromPrevKm, cumulativeDistanceKm, onTime, latenessMin]
+      properties:
+        stopId:
+          type: string
+        sequence:
+          type: integer
+        arrivalMin:
+          type: number
+        departureMin:
+          type: number
+        distanceFromPrevKm:
+          type: number
+        cumulativeDistanceKm:
+          type: number
+        onTime:
+          type: boolean
+        latenessMin:
+          type: number
+
+    VehicleRouteResult:
+      type: object
+      required: [vehicleId, coldChainClass, stopIds, polyline, totalDistanceKm, totalWeightKg, totalVolumeM3, weightUtilizationPct, volumeUtilizationPct, totalDurationMin, fuelLiters, co2Kg, costUsd, costVnd, etaEntries, onTimeStopCount, lateStopCount]
+      properties:
+        vehicleId:
+          type: string
+        coldChainClass:
+          $ref: "#/components/schemas/ColdChainClass"
+        stopIds:
+          type: array
+          items:
+            type: string
+        polyline:
+          type: array
+          items:
+            $ref: "#/components/schemas/LatLng"
+        totalDistanceKm:
+          type: number
+        totalWeightKg:
+          type: number
+        totalVolumeM3:
+          type: number
+        weightUtilizationPct:
+          type: number
+        volumeUtilizationPct:
+          type: number
+        totalDurationMin:
+          type: number
+        fuelLiters:
+          type: number
+        co2Kg:
+          type: number
+        costUsd:
+          type: number
+        costVnd:
+          type: integer
+          format: int64
+        etaEntries:
+          type: array
+          items:
+            $ref: "#/components/schemas/StopEtaEntry"
+        onTimeStopCount:
+          type: integer
+        lateStopCount:
+          type: integer
+
+    VrpSolutionResult:
+      type: object
+      required: [mode, depot, routes, unassignedStopIds, totalDistanceKm, totalFuelLiters, totalCo2Kg, totalCostUsd, totalCostVnd, activeVehicleCount, totalStopsServed, onTimePct, computeTimeMs, twoOptSwaps, savingsMerges]
+      properties:
+        mode:
+          type: string
+          enum: [BASELINE_FIFO, OPTIMIZED_CW_2OPT]
+        depot:
+          $ref: "#/components/schemas/DepotNode"
+        routes:
+          type: array
+          items:
+            $ref: "#/components/schemas/VehicleRouteResult"
+        unassignedStopIds:
+          type: array
+          items:
+            type: string
+        totalDistanceKm:
+          type: number
+        totalFuelLiters:
+          type: number
+        totalCo2Kg:
+          type: number
+        totalCostUsd:
+          type: number
+        totalCostVnd:
+          type: integer
+          format: int64
+        activeVehicleCount:
+          type: integer
+        totalStopsServed:
+          type: integer
+        onTimePct:
+          type: number
+        computeTimeMs:
+          type: number
+        twoOptSwaps:
+          type: integer
+        savingsMerges:
+          type: integer
+
+    VrpSavingsComparison:
+      type: object
+      required: [distanceSavedKm, distanceSavedPct, fuelSavedLiters, co2SavedKg, costSavedUsd, costSavedVnd]
+      properties:
+        distanceSavedKm:
+          type: number
+        distanceSavedPct:
+          type: number
+        fuelSavedLiters:
+          type: number
+        co2SavedKg:
+          type: number
+        costSavedUsd:
+          type: number
+        costSavedVnd:
+          type: integer
+          format: int64
+
+    RouteOptimizationResponse:
+      type: object
+      required: [baselineFifo, optimizedCvrp, savings, solveTimeMs]
+      properties:
+        baselineFifo:
+          $ref: "#/components/schemas/VrpSolutionResult"
+        optimizedCvrp:
+          $ref: "#/components/schemas/VrpSolutionResult"
+        savings:
+          $ref: "#/components/schemas/VrpSavingsComparison"
+        solveTimeMs:
+          type: number
+
+    TelemetryIngestRequest:
+      type: object
+      required: [vehicleId, coldChainClass, lat, lng, reeferTempC]
+      properties:
+        vehicleId:
+          type: string
+        plate:
+          type: ["string", "null"]
+        coldChainClass:
+          $ref: "#/components/schemas/ColdChainClass"
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lng:
+          type: number
+          minimum: -180
+          maximum: 180
+        reeferTempC:
+          type: number
+          minimum: -60
+          maximum: 80
+        speedKmh:
+          type: number
+          default: 0
+        doorOpen:
+          type: boolean
+          default: false
+        compressorFault:
+          type: boolean
+          default: false
+        timestampUtc:
+          type: ["string", "null"]
+          format: date-time
+
+    GeofenceTransitionEvent:
+      type: object
+      required: [eventId, vehicleId, plate, geofenceId, geofenceCode, geofenceName, eventType, position, distanceToCenterKm, radiusKm, timestampUtc]
+      properties:
+        eventId:
+          type: string
+        vehicleId:
+          type: string
+        plate:
+          type: string
+        geofenceId:
+          type: string
+        geofenceCode:
+          type: string
+        geofenceName:
+          type: string
+        eventType:
+          type: string
+          enum: [ENTER, EXIT]
+        position:
+          $ref: "#/components/schemas/LatLng"
+        distanceToCenterKm:
+          type: number
+        radiusKm:
+          type: number
+        timestampUtc:
+          type: string
+          format: date-time
+
+    ThermalAssessment:
+      type: object
+      required: [coldChainClass, currentTempC, status, severity, thresholdC, estimatedDriftPerMinC, projectedTempIn15MinC, alertMessage]
+      properties:
+        coldChainClass:
+          $ref: "#/components/schemas/ColdChainClass"
+        currentTempC:
+          type: number
+        status:
+          $ref: "#/components/schemas/ThermalComplianceStatus"
+        severity:
+          $ref: "#/components/schemas/BreachSeverity"
+        thresholdC:
+          type: number
+        estimatedDriftPerMinC:
+          type: number
+        projectedTempIn15MinC:
+          type: number
+        alertMessage:
+          type: string
+
+    TelemetryIngestResponse:
+      type: object
+      required: [vehicleId, plate, position, activeGeofenceIds, geofenceEvents, thermal, ingestedAtUtc]
+      properties:
+        vehicleId:
+          type: string
+        plate:
+          type: string
+        position:
+          $ref: "#/components/schemas/LatLng"
+        activeGeofenceIds:
+          type: array
+          items:
+            type: string
+        geofenceEvents:
+          type: array
+          items:
+            $ref: "#/components/schemas/GeofenceTransitionEvent"
+        thermal:
+          $ref: "#/components/schemas/ThermalAssessment"
+        ingestedAtUtc:
+          type: string
+          format: date-time
+
+    VehicleTelemetrySnapshot:
+      type: object
+      required: [vehicleId, plate, driver, coldChainClass, position, speedKmh, reeferTempC, doorOpen, compressorFault, thermalStatus, breachSeverity, activeGeofenceIds, lastUpdatedUtc]
+      properties:
+        vehicleId:
+          type: string
+        plate:
+          type: string
+        driver:
+          type: string
+        coldChainClass:
+          $ref: "#/components/schemas/ColdChainClass"
+        position:
+          $ref: "#/components/schemas/LatLng"
+        speedKmh:
+          type: number
+        reeferTempC:
+          type: number
+        doorOpen:
+          type: boolean
+        compressorFault:
+          type: boolean
+        thermalStatus:
+          $ref: "#/components/schemas/ThermalComplianceStatus"
+        breachSeverity:
+          $ref: "#/components/schemas/BreachSeverity"
+        activeGeofenceIds:
+          type: array
+          items:
+            type: string
+        lastUpdatedUtc:
+          type: string
+          format: date-time
+
+    FleetSummaryResponse:
+      type: object
+      required: [corridor, depotCode, totalVehicles, reportingVehicles, nominalColdChainCount, warningColdChainCount, breachColdChainCount, totalGeofences, totalGeofenceEventsLogged, vehicles, recentGeofenceEvents, generatedAtUtc]
+      properties:
+        corridor:
+          type: string
+        depotCode:
+          type: string
+        totalVehicles:
+          type: integer
+        reportingVehicles:
+          type: integer
+        nominalColdChainCount:
+          type: integer
+        warningColdChainCount:
+          type: integer
+        breachColdChainCount:
+          type: integer
+        totalGeofences:
+          type: integer
+        totalGeofenceEventsLogged:
+          type: integer
+        latestDistanceSavedKm:
+          type: ["number", "null"]
+        latestDistanceSavedPct:
+          type: ["number", "null"]
+        latestCo2SavedKg:
+          type: ["number", "null"]
+        vehicles:
+          type: array
+          items:
+            $ref: "#/components/schemas/VehicleTelemetrySnapshot"
+        recentGeofenceEvents:
+          type: array
+          items:
+            $ref: "#/components/schemas/GeofenceTransitionEvent"
+        generatedAtUtc:
+          type: string
+          format: date-time
+
+    ValidationProblemDetails:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string

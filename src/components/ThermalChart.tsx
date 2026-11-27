@@ -214,3 +214,5 @@ export const ThermalChart: React.FC<ThermalChartProps> = ({
     </div>
   );
 };
+
+export default ThermalChart;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CARTO_RIVERS,
   CARTO_ROADS,
@@ -14,20 +14,29 @@ import {
 import { getActiveSolution } from '../engines/fleetTelemetryEngine';
 import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
 import type {
+  CustomStopDeltaInfo,
+  CustomStopInput,
   DeliveryStop,
   FleetSimulationState,
+  GeofenceEvent,
   LanguageCode,
   LatLng,
   Point2D,
+  VehicleTelemetryState,
 } from '../engines/types';
 import type { Translations } from '../i18n/translations';
+import { AddStopPopover } from './AddStopPopover';
 import {
   CrosshairIcon,
   LayersIcon,
+  MapPinPlusIcon,
   MinusIcon,
   PlusIcon,
+  RadarIcon,
   XIcon,
 } from './Icons';
+
+const GeofenceEditorCard = lazy(() => import('./GeofenceEditorCard'));
 
 const MAP_W = 840;
 const MAP_H = 840;
@@ -35,6 +44,8 @@ const MAP_PAD = 32;
 
 interface CorridorVectorMapProps {
   state: FleetSimulationState;
+  displayVehicles: Readonly<Record<string, VehicleTelemetryState>>;
+  displayGeofenceLog: readonly GeofenceEvent[];
   t: Translations;
   lang: LanguageCode;
   nightMap: boolean;
@@ -42,6 +53,10 @@ interface CorridorVectorMapProps {
   showBaselineGhost: boolean;
   onToggleBaselineGhost: () => void;
   onSelectVehicle: (vehicleId: string) => void;
+  onAddCustomStop: (input: CustomStopInput) => void;
+  onChangeGeofenceRadius: (geofenceId: string, radiusKm: number) => void;
+  lastCustomStopDelta: CustomStopDeltaInfo | null;
+  onDismissDelta: () => void;
 }
 
 function pointsToSvgPath(pts: readonly Point2D[], closed = false): string {
@@ -52,8 +67,52 @@ function pointsToSvgPath(pts: readonly Point2D[], closed = false): string {
   return closed ? `${cmds.join(' ')} Z` : cmds.join(' ');
 }
 
+function clientToWorldSvg(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  zoom: number,
+  pan: Point2D,
+): Point2D {
+  let relX = MAP_W / 2;
+  let relY = MAP_H / 2;
+  let usedCtm = false;
+  try {
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      if (Number.isFinite(svgPt.x) && Number.isFinite(svgPt.y)) {
+        relX = svgPt.x;
+        relY = svgPt.y;
+        usedCtm = true;
+      }
+    }
+  } catch {
+    usedCtm = false;
+  }
+  if (!usedCtm) {
+    const rect = svg.getBoundingClientRect();
+    const scale = Math.min(rect.width / MAP_W, rect.height / MAP_H);
+    const drawnW = MAP_W * scale;
+    const drawnH = MAP_H * scale;
+    const offX = rect.left + (rect.width - drawnW) / 2;
+    const offY = rect.top + (rect.height - drawnH) / 2;
+    relX = (clientX - offX) / Math.max(1e-6, scale);
+    relY = (clientY - offY) / Math.max(1e-6, scale);
+  }
+  return {
+    x: (relX - MAP_W / 2 - pan.x) / zoom + MAP_W / 2,
+    y: (relY - MAP_H / 2 - pan.y) / zoom + MAP_H / 2,
+  };
+}
+
 export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
   state,
+  displayVehicles,
+  displayGeofenceLog,
   t,
   lang,
   nightMap,
@@ -61,6 +120,10 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
   showBaselineGhost,
   onToggleBaselineGhost,
   onSelectVehicle,
+  onAddCustomStop,
+  onChangeGeofenceRadius,
+  lastCustomStopDelta,
+  onDismissDelta,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -77,6 +140,9 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
   const [showStopLabels, setShowStopLabels] = useState(true);
   const [showTraffic, setShowTraffic] = useState(true);
   const [cursorCoord, setCursorCoord] = useState<LatLng>(state.depot.position);
+  const [addStopMode, setAddStopMode] = useState(false);
+  const [draftStopCoord, setDraftStopCoord] = useState<LatLng | null>(null);
+  const [editingGeofenceId, setEditingGeofenceId] = useState<string | null>(null);
   const [inspectedStop, setInspectedStop] = useState<{
     stop: DeliveryStop;
     vehiclePlate: string;
@@ -193,11 +259,52 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Ignore clicks on buttons or interactive SVG elements
-    const target = e.target as HTMLElement;
+    const target = e.target as Element;
+
+    if (addStopMode && svgRef.current) {
+      // Only ignore clicks on floating HTML buttons/popovers, allow clicking anywhere on the map SVG
+      if (
+        target.closest('button') ||
+        target.closest('[data-testid="add-stop-popover"]') ||
+        target.closest('[data-testid="geofence-editor-card"]') ||
+        target.closest('[data-testid="stop-inspector-card"]')
+      ) {
+        return;
+      }
+
+      const worldPt = clientToWorldSvg(svgRef.current, e.clientX, e.clientY, zoom, pan);
+      const rawCoord = unprojectSvgToLatLng(
+        worldPt,
+        CORRIDOR_BOUNDS,
+        MAP_W,
+        MAP_H,
+        MAP_PAD,
+      );
+      const clampedCoord: LatLng = {
+        lat: Number(
+          Math.min(
+            CORRIDOR_BOUNDS.maxLat - 0.004,
+            Math.max(CORRIDOR_BOUNDS.minLat + 0.004, rawCoord.lat),
+          ).toFixed(5),
+        ),
+        lng: Number(
+          Math.min(
+            CORRIDOR_BOUNDS.maxLng - 0.004,
+            Math.max(CORRIDOR_BOUNDS.minLng + 0.004, rawCoord.lng),
+          ).toFixed(5),
+        ),
+      };
+      setDraftStopCoord(clampedCoord);
+      setInspectedStop(null);
+      setEditingGeofenceId(null);
+      return;
+    }
+
+    // Ignore clicks on buttons or interactive SVG elements when panning
     if (target.closest('button') || target.closest('[data-interactive="true"]')) {
       return;
     }
+
     setIsDragging(true);
     dragStartRef.current = {
       x: e.clientX,
@@ -209,22 +316,15 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (svgRef.current) {
-      const rect = svgRef.current.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const relX = ((e.clientX - rect.left) / rect.width) * MAP_W;
-        const relY = ((e.clientY - rect.top) / rect.height) * MAP_H;
-        // Invert pan/zoom centered around MAP_W/2, MAP_H/2
-        const worldX = (relX - MAP_W / 2 - pan.x) / zoom + MAP_W / 2;
-        const worldY = (relY - MAP_H / 2 - pan.y) / zoom + MAP_H / 2;
-        const coord = unprojectSvgToLatLng(
-          { x: worldX, y: worldY },
-          CORRIDOR_BOUNDS,
-          MAP_W,
-          MAP_H,
-          MAP_PAD,
-        );
-        setCursorCoord(coord);
-      }
+      const worldPt = clientToWorldSvg(svgRef.current, e.clientX, e.clientY, zoom, pan);
+      const coord = unprojectSvgToLatLng(
+        worldPt,
+        CORRIDOR_BOUNDS,
+        MAP_W,
+        MAP_H,
+        MAP_PAD,
+      );
+      setCursorCoord(coord);
     }
 
     if (isDragging && dragStartRef.current) {
@@ -302,7 +402,11 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
       onWheel={handleWheel}
       data-testid="corridor-vector-map"
       className={`relative w-full h-full overflow-hidden select-none ${
-        isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        addStopMode
+          ? 'cursor-crosshair'
+          : isDragging
+            ? 'cursor-grabbing'
+            : 'cursor-grab'
       }`}
       style={{ backgroundColor: palette.canvasBg }}
     >
@@ -467,6 +571,14 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
           {showGeofences && (
             <g>
               {state.geofences.map((zone) => {
+                const isEditing = editingGeofenceId === zone.id;
+                const handleGeofenceClick = (e: React.MouseEvent) => {
+                  if (addStopMode) return;
+                  e.stopPropagation();
+                  setEditingGeofenceId(zone.id);
+                  setInspectedStop(null);
+                };
+
                 if (zone.geometry.type === 'CIRCLE') {
                   const centerPt = project(zone.geometry.center);
                   const radPx = kmToSvgRadius(
@@ -477,17 +589,24 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
                     MAP_PAD,
                   );
                   return (
-                    <g key={zone.id}>
+                    <g
+                      key={zone.id}
+                      data-interactive={addStopMode ? undefined : 'true'}
+                      data-testid={`map-geofence-${zone.id}`}
+                      data-radius-km={zone.geometry.radiusKm.toFixed(1)}
+                      onClick={handleGeofenceClick}
+                      className={addStopMode ? undefined : 'cursor-pointer'}
+                    >
                       <circle
                         cx={centerPt.x}
                         cy={centerPt.y}
                         r={radPx}
                         fill={zone.color}
-                        fillOpacity={nightMap ? 0.1 : 0.06}
+                        fillOpacity={isEditing ? 0.18 : nightMap ? 0.1 : 0.06}
                         stroke={zone.color}
-                        strokeWidth={1.3}
+                        strokeWidth={isEditing ? 2.4 : 1.3}
                         strokeDasharray="5 4"
-                        strokeOpacity={0.75}
+                        strokeOpacity={isEditing ? 0.95 : 0.75}
                       />
                       <text
                         x={centerPt.x}
@@ -498,7 +617,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
                         className="font-mono-tech"
                         fill={zone.color}
                       >
-                        {zone.code}
+                        {zone.code} · {zone.geometry.radiusKm.toFixed(1)}km
                       </text>
                     </g>
                   );
@@ -508,15 +627,22 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
                 const d = pointsToSvgPath(pts, true);
                 const topPt = pts[0];
                 return (
-                  <g key={zone.id}>
+                  <g
+                    key={zone.id}
+                    data-interactive={addStopMode ? undefined : 'true'}
+                    data-testid={`map-geofence-${zone.id}`}
+                    data-radius-km={(zone.currentRadiusKm ?? 1.8).toFixed(1)}
+                    onClick={handleGeofenceClick}
+                    className={addStopMode ? undefined : 'cursor-pointer'}
+                  >
                     <path
                       d={d}
                       fill={zone.color}
-                      fillOpacity={nightMap ? 0.1 : 0.07}
+                      fillOpacity={isEditing ? 0.18 : nightMap ? 0.1 : 0.07}
                       stroke={zone.color}
-                      strokeWidth={1.4}
+                      strokeWidth={isEditing ? 2.4 : 1.4}
                       strokeDasharray="6 4"
-                      strokeOpacity={0.8}
+                      strokeOpacity={isEditing ? 0.95 : 0.8}
                     />
                     <text
                       x={topPt.x + 4}
@@ -630,9 +756,12 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
               return (
                 <g
                   key={`route-${route.vehicleId}`}
-                  data-interactive="true"
-                  onClick={() => onSelectVehicle(route.vehicleId)}
-                  className="cursor-pointer"
+                  data-interactive={addStopMode ? undefined : 'true'}
+                  onClick={() => {
+                    if (addStopMode) return;
+                    onSelectVehicle(route.vehicleId);
+                  }}
+                  className={addStopMode ? undefined : 'cursor-pointer'}
                 >
                   {/* Contrast halo */}
                   <path
@@ -676,7 +805,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
           <g>
             {activeSolution.routes.map((route) => {
               const spec = specMap.get(route.vehicleId);
-              const live = state.vehicles[route.vehicleId];
+              const live = displayVehicles[route.vehicleId];
               if (!spec || !live) return null;
 
               const isSelected = selectedVehicleId === route.vehicleId;
@@ -704,6 +833,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
                     data-testid={`map-stop-${stop.id}`}
                     className="cursor-pointer"
                     onClick={(e) => {
+                      if (addStopMode) return;
                       e.stopPropagation();
                       onSelectVehicle(route.vehicleId);
                       setInspectedStop({
@@ -812,7 +942,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
           {/* 11. Animated Directional Fleet Vehicles */}
           <g>
             {state.vehicleSpecs.map((spec) => {
-              const live = state.vehicles[spec.id];
+              const live = displayVehicles[spec.id];
               if (!live) return null;
               const pt = project(live.position);
               const isSelected = selectedVehicleId === spec.id;
@@ -838,6 +968,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
                   data-lng={live.position.lng.toFixed(5)}
                   className="cursor-pointer"
                   onClick={(e) => {
+                    if (addStopMode) return;
                     e.stopPropagation();
                     onSelectVehicle(spec.id);
                   }}
@@ -899,16 +1030,72 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
               );
             })}
           </g>
+
+          {/* 12. Draft Pin Preview when dropping new custom stop on map */}
+          {draftStopCoord && (
+            <g
+              transform={`translate(${project(draftStopCoord).x}, ${project(draftStopCoord).y})`}
+              data-testid="draft-stop-pin"
+            >
+              <circle
+                r={18}
+                fill="#0D9488"
+                fillOpacity={0.25}
+                className="fp-pulse-ring"
+              />
+              <circle
+                r={9}
+                fill="#0D9488"
+                stroke="#FFFFFF"
+                strokeWidth={2.5}
+              />
+              <text
+                x={0}
+                y={3.2}
+                textAnchor="middle"
+                fontSize={10}
+                fontWeight={800}
+                fill="#FFFFFF"
+              >
+                +
+              </text>
+            </g>
+          )}
         </g>
       </svg>
 
       {/* Floating Top-Left Layer Controls */}
       <div
-        className={`absolute top-3 left-3 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border shadow-sm backdrop-blur-xs max-w-[calc(100%-110px)] ${palette.floatCard}`}
+        data-interactive="true"
+        className={`absolute top-3 left-3 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border shadow-sm backdrop-blur-xs max-w-[calc(100%-64px)] ${palette.floatCard}`}
       >
         <span className="hidden sm:inline-flex items-center gap-1 px-1.5 text-[10px] font-bold uppercase tracking-wider opacity-70">
           <LayersIcon className="w-3.5 h-3.5" />
         </span>
+
+        {/* v2.0 Add Stop on Map Mode Toggle */}
+        <button
+          type="button"
+          onClick={() => {
+            setAddStopMode((prev) => {
+              const next = !prev;
+              if (!next) setDraftStopCoord(null);
+              else setEditingGeofenceId(null);
+              return next;
+            });
+          }}
+          data-testid="toggle-add-stop-mode-btn"
+          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+            addStopMode
+              ? 'bg-[#0D9488] border-[#0D9488] text-white ring-2 ring-[#0D9488]/30'
+              : nightMap
+                ? 'bg-[#162234] border-[#334155] text-[#5EEAD4] hover:border-[#0D9488]'
+                : 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E] hover:bg-[#CCFBF1]'
+          }`}
+        >
+          <MapPinPlusIcon className="w-3.5 h-3.5 shrink-0" />
+          <span>{t.addStopOnMap}</span>
+        </button>
 
         <button
           type="button"
@@ -920,6 +1107,28 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
           }`}
         >
           {t.layerGeofences}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowGeofences(true);
+            setAddStopMode(false);
+            setDraftStopCoord(null);
+            setEditingGeofenceId((prev) =>
+              prev ? null : (state.geofences[1]?.id ?? state.geofences[0]?.id ?? null),
+            );
+          }}
+          data-testid="open-geofence-editor-btn"
+          title={t.geofenceEditorTitle}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+            editingGeofenceId
+              ? 'bg-[#0284C7] border-[#0284C7] text-white'
+              : 'border-transparent opacity-80 hover:opacity-100'
+          }`}
+        >
+          <RadarIcon className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Radius</span>
         </button>
 
         <button
@@ -938,7 +1147,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
         <button
           type="button"
           onClick={() => setShowStopLabels((v) => !v)}
-          className={`hidden sm:inline-flex px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+          className={`hidden md:inline-flex px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
             showStopLabels
               ? 'bg-[#0F172A] border-[#0F172A] text-white'
               : 'border-transparent opacity-70 hover:opacity-100'
@@ -950,7 +1159,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
         <button
           type="button"
           onClick={() => setShowTraffic((v) => !v)}
-          className={`hidden sm:inline-flex px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+          className={`hidden md:inline-flex px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
             showTraffic
               ? 'bg-[#D97706] border-[#D97706] text-white'
               : 'border-transparent opacity-70 hover:opacity-100'
@@ -959,6 +1168,86 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
           {t.layerTraffic}
         </button>
       </div>
+
+      {/* Add-Stop Mode Instruction Pill */}
+      {addStopMode && !draftStopCoord && (
+        <div
+          data-testid="add-stop-hint-banner"
+          className="absolute top-16 left-3 z-20 px-3 py-1.5 rounded-lg bg-[#0D9488] text-white text-[11px] font-bold shadow-md flex items-center gap-2 pointer-events-none"
+        >
+          <MapPinPlusIcon className="w-3.5 h-3.5 shrink-0" />
+          <span>{t.addStopHint}</span>
+        </div>
+      )}
+
+      {/* Custom Stop CVRP Re-Optimization Delta Toast */}
+      {lastCustomStopDelta && !draftStopCoord && (
+        <div
+          data-testid="custom-stop-delta-banner"
+          data-interactive="true"
+          className={`absolute top-16 left-3 z-20 px-3 py-2 rounded-xl border shadow-lg text-[11px] flex items-center gap-2.5 max-w-[calc(100%-64px)] ${palette.floatCard}`}
+        >
+          <span className="font-mono-tech text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#0D9488] text-white shrink-0">
+            {lastCustomStopDelta.stopCode}
+          </span>
+          <div className="min-w-0 font-mono-tech">
+            <span className="font-bold">
+              {lastCustomStopDelta.assignedVehiclePlate ?? 'Unassigned'}
+            </span>
+            <span className="mx-1.5 opacity-40">·</span>
+            <span className="font-extrabold text-[#1D4ED8]" data-testid="custom-stop-km-delta">
+              {lastCustomStopDelta.kmDelta >= 0 ? '+' : ''}
+              {lastCustomStopDelta.kmDelta.toFixed(1)} km
+            </span>
+            <span className="mx-1.5 opacity-40">·</span>
+            <span className="text-[#0D9488] font-bold">
+              {lastCustomStopDelta.solveTimeMs.toFixed(2)}ms
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onDismissDelta}
+            aria-label={t.closePreview}
+            className="p-0.5 rounded hover:bg-black/10 cursor-pointer shrink-0"
+          >
+            <XIcon className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Inline Popover for Dropping New Delivery Stop */}
+      {draftStopCoord && (
+        <AddStopPopover
+          position={draftStopCoord}
+          nightMap={nightMap}
+          t={t}
+          onConfirm={(input) => {
+            onAddCustomStop(input);
+            setDraftStopCoord(null);
+            setAddStopMode(false);
+          }}
+          onCancel={() => setDraftStopCoord(null)}
+        />
+      )}
+
+      {/* Lazy-Loaded Geofence Radius Editor & Live Entry/Exit Log */}
+      {editingGeofenceId && (
+        <Suspense fallback={null}>
+          <GeofenceEditorCard
+            geofences={state.geofences}
+            selectedGeofenceId={editingGeofenceId}
+            vehicles={displayVehicles}
+            geofenceLog={displayGeofenceLog}
+            dispatchStartMin={state.dispatchStartMin}
+            lang={lang}
+            nightMap={nightMap}
+            t={t}
+            onSelectGeofence={(gid) => setEditingGeofenceId(gid)}
+            onChangeRadius={onChangeGeofenceRadius}
+            onClose={() => setEditingGeofenceId(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Floating Top-Right Zoom Controls */}
       <div

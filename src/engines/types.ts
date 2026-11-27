@@ -94,6 +94,68 @@ export interface GeofenceZone {
   kind: GeofenceKind;
   geometry: GeofenceGeometry;
   color: string;
+  /** Optional baseline polygon vertices & radius metadata for live radial editing */
+  baseVertices?: LatLng[];
+  baseRadiusKm?: number;
+  currentRadiusKm?: number;
+}
+
+export type GeofenceEventType = 'ENTER' | 'EXIT';
+
+export interface GeofenceEvent {
+  id: string;
+  simTimeSec: number;
+  vehicleId: string;
+  vehiclePlate: string;
+  geofenceId: string;
+  geofenceCode: string;
+  geofenceName: string;
+  geofenceNameVi: string;
+  eventType: GeofenceEventType;
+  position: LatLng;
+  radiusKm: number;
+}
+
+export interface CustomStopInput {
+  position: LatLng;
+  weightKg: number;
+  coldChainClass: ColdChainClass;
+  customerName?: string;
+  customerNameVi?: string;
+  district?: string;
+}
+
+export interface CustomStopDeltaInfo {
+  stopId: string;
+  stopCode: string;
+  assignedVehicleId: string | null;
+  assignedVehiclePlate: string | null;
+  previousOptimizedKm: number;
+  newOptimizedKm: number;
+  kmDelta: number;
+  solveTimeMs: number;
+}
+
+export interface ManualOverrideSummary {
+  vehicleId: string;
+  manualDistanceKm: number;
+  optimalDistanceKm: number;
+  deltaKm: number;
+  stopIds: string[];
+}
+
+export interface ShiftPlaybackSnapshot {
+  progressPct: number;
+  shiftMinute: number;
+  simTimeSec: number;
+  completedStopsCount: number;
+  totalStopsCount: number;
+  totalDistanceTraveledKm: number;
+  totalFuelBurnedLiters: number;
+  totalCo2EmittedKg: number;
+  activeBreachCount: number;
+  vehicles: Record<string, VehicleTelemetryState>;
+  geofenceEventsUpToTime: GeofenceEvent[];
 }
 
 export interface TrafficIncident {
@@ -259,12 +321,20 @@ export interface FleetSimulationState {
   geofences: GeofenceZone[];
   baselineSolution: VrpSolution;
   optimizedSolution: VrpSolution;
+  /** Pure CVRP optimal solution preserved for comparing dispatcher manual stop overrides */
+  cvrpOptimalSnapshot: VrpSolution;
   comparison: VrpComparison;
   vehicles: Record<string, VehicleTelemetryState>;
   incidents: TrafficIncident[];
   alerts: ColdChainAlert[];
   rushOrderInjected: boolean;
   eventLog: DispatchEventEntry[];
+  /** Real-time geofence ENTER/EXIT event stream */
+  geofenceLog: GeofenceEvent[];
+  /** Per-vehicle dispatcher manual stop-order overrides */
+  manualOverrides: Record<string, ManualOverrideSummary>;
+  /** Most recent click-to-add stop optimization delta telemetry */
+  lastCustomStopDelta: CustomStopDeltaInfo | null;
 }
 
 export type LanguageCode = 'en' | 'vi';

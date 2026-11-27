@@ -7,3 +7,6 @@ coverage
 .playwright
 qa_screenshots
 *.tsbuildinfo
+bin/
+obj/
+TestResults/

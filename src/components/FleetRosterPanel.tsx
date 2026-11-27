@@ -4,6 +4,7 @@ import type {
   FleetSimulationState,
   LanguageCode,
   VehicleStatus,
+  VehicleTelemetryState,
 } from '../engines/types';
 import { getActiveSolution } from '../engines/fleetTelemetryEngine';
 import type { Translations } from '../i18n/translations';
@@ -20,6 +21,7 @@ import {
 
 interface FleetRosterPanelProps {
   state: FleetSimulationState;
+  displayVehicles?: Readonly<Record<string, VehicleTelemetryState>>;
   t: Translations;
   lang: LanguageCode;
   nightMap: boolean;
@@ -35,6 +37,7 @@ interface FleetRosterPanelProps {
 
 export const FleetRosterPanel: React.FC<FleetRosterPanelProps> = ({
   state,
+  displayVehicles,
   t,
   lang,
   nightMap,
@@ -48,6 +51,7 @@ export const FleetRosterPanel: React.FC<FleetRosterPanelProps> = ({
   onRepairCompressor,
 }) => {
   const [classFilter, setClassFilter] = useState<'ALL' | ColdChainClass>('ALL');
+  const effectiveVehicles = displayVehicles ?? state.vehicles;
 
   const activeSolution = getActiveSolution(state);
   const routeMap = new Map(activeSolution.routes.map((r) => [r.vehicleId, r]));
@@ -325,7 +329,7 @@ export const FleetRosterPanel: React.FC<FleetRosterPanelProps> = ({
       {/* Scrollable Fleet Roster Cards */}
       <div className="flex-1 overflow-y-auto fp-scroll p-2.5 space-y-2">
         {filteredSpecs.map((spec) => {
-          const live = state.vehicles[spec.id];
+          const live = effectiveVehicles[spec.id] ?? state.vehicles[spec.id];
           const route = routeMap.get(spec.id);
           if (!live || !route) return null;
 

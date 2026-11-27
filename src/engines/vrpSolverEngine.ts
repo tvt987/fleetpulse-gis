@@ -1095,3 +1095,60 @@ export function insertRushOrderIntoSolution(
     addedDistanceKm,
   };
 }
+
+/**
+ * Reorders a single stop within a vehicle's assigned route (Dispatcher Manual Override),
+ * recomputing exact route polyline, leg distances, ETAs, fuel, CO2e, and solution totals.
+ */
+export function reorderStopsInVehicleRoute(
+  solution: VrpSolution,
+  vehicles: readonly VehicleSpec[],
+  vehicleId: string,
+  fromIndex: number,
+  toIndex: number,
+  options: SolverOptions = {},
+): VrpSolution {
+  const dispatchStartMin = options.dispatchStartMin ?? 480;
+  const tortuosityFactor = options.tortuosityFactor ?? DEFAULT_ROAD_TORTUOSITY;
+
+  const targetRoute = solution.routes.find((r) => r.vehicleId === vehicleId);
+  const targetVehicle = vehicles.find((v) => v.id === vehicleId);
+  if (!targetRoute || !targetVehicle) return solution;
+
+  const count = targetRoute.stops.length;
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= count ||
+    toIndex >= count
+  ) {
+    return solution;
+  }
+
+  const reordered = [...targetRoute.stops];
+  const [moved] = reordered.splice(fromIndex, 1);
+  reordered.splice(toIndex, 0, moved);
+
+  const rebuiltRoute = buildVehicleRoute(
+    solution.depot,
+    targetVehicle,
+    reordered,
+    dispatchStartMin,
+    tortuosityFactor,
+  );
+
+  const updatedRoutes = solution.routes.map((route) =>
+    route.vehicleId === vehicleId ? rebuiltRoute : route,
+  );
+
+  return assembleSolution(
+    solution.mode,
+    solution.depot,
+    updatedRoutes,
+    solution.unassignedStopIds,
+    solution.computeTimeMs,
+    solution.twoOptSwaps,
+    solution.savingsMerges,
+  );
+}

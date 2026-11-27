@@ -5,14 +5,24 @@ import {
   roadDistanceKm,
   samplePointAlongPolyline,
 } from './geoMathEngine';
+import {
+  MAX_GEOFENCE_EVENTS,
+  diffVehicleGeofenceTransitions,
+  getGeofenceEffectiveRadiusKm,
+} from './geofenceLogEngine';
 import type {
   ColdChainAlert,
   ColdChainClass,
+  CustomStopDeltaInfo,
+  CustomStopInput,
   DeliveryStop,
   DepotNode,
   DispatchEventEntry,
   FleetSimulationState,
+  GeofenceEvent,
   GeofenceZone,
+  LatLng,
+  ManualOverrideSummary,
   ThermalComplianceStatus,
   ThermalThresholds,
   TrafficIncident,
@@ -26,6 +36,7 @@ import {
   buildBaselineFifoSolution,
   compareVrpSolutions,
   insertRushOrderIntoSolution,
+  reorderStopsInVehicleRoute,
   solveCvrpClarkeWright2Opt,
 } from './vrpSolverEngine';
 
@@ -262,10 +273,31 @@ export function createInitialSimulationState(
 
   const routeByVehicle = new Map(activeSolution.routes.map((r) => [r.vehicleId, r]));
   const vehicles: Record<string, VehicleTelemetryState> = {};
+  const initialGeofenceLog: GeofenceEvent[] = [];
 
   input.vehicles.forEach((v, idx) => {
     const route = routeByVehicle.get(v.id)!;
-    vehicles[v.id] = buildInitialVehicleTelemetry(v, route, input.geofences, idx, 360);
+    const telemetry = buildInitialVehicleTelemetry(v, route, input.geofences, idx, 360);
+    vehicles[v.id] = telemetry;
+
+    for (const gid of telemetry.activeGeofenceIds) {
+      const zone = input.geofences.find((g) => g.id === gid);
+      if (zone) {
+        initialGeofenceLog.push({
+          id: `gf-init-${v.id}-${zone.id}`,
+          simTimeSec: 360,
+          vehicleId: v.id,
+          vehiclePlate: v.plate,
+          geofenceId: zone.id,
+          geofenceCode: zone.code,
+          geofenceName: zone.name,
+          geofenceNameVi: zone.nameVi,
+          eventType: 'ENTER',
+          position: { ...telemetry.position },
+          radiusKm: getGeofenceEffectiveRadiusKm(zone),
+        });
+      }
+    }
   });
 
   return {
@@ -277,9 +309,10 @@ export function createInitialSimulationState(
     depot: input.depot,
     vehicleSpecs: [...input.vehicles],
     stops: [...input.stops],
-    geofences: [...input.geofences],
+    geofences: input.geofences.map((g) => ({ ...g })),
     baselineSolution,
     optimizedSolution,
+    cvrpOptimalSnapshot: optimizedSolution,
     comparison,
     vehicles,
     incidents: input.incidents.map((inc) => ({ ...inc })),
@@ -294,6 +327,9 @@ export function createInitialSimulationState(
         messageVi: `Khởi tạo ca điều phối: ${input.vehicles.length} xe, ${input.stops.length} điểm giao trên hành lang TP.HCM–Bình Dương–Đồng Nai.`,
       },
     ],
+    geofenceLog: initialGeofenceLog.slice(0, MAX_GEOFENCE_EVENTS),
+    manualOverrides: {},
+    lastCustomStopDelta: null,
   };
 }
 
@@ -400,6 +436,8 @@ export function runFleetOptimization(
     ...state,
     activeRouteView: 'OPTIMIZED',
     optimizedSolution,
+    cvrpOptimalSnapshot: optimizedSolution,
+    manualOverrides: {},
     comparison,
     vehicles: nextVehicles,
     eventLog: [event, ...state.eventLog].slice(0, 24),
@@ -448,6 +486,7 @@ export function stepFleetSimulation(
   const nextVehicles: Record<string, VehicleTelemetryState> = {};
   const newAlerts: ColdChainAlert[] = [...state.alerts];
   const newEvents: DispatchEventEntry[] = [...state.eventLog];
+  const tickGeofenceEvents: GeofenceEvent[] = [];
 
   for (const spec of state.vehicleSpecs) {
     const prev = state.vehicles[spec.id];
@@ -614,6 +653,15 @@ export function stepFleetSimulation(
     const activeGeofenceIds = findActiveGeofences(position, state.geofences).map(
       (g) => g.id,
     );
+    const transitions = diffVehicleGeofenceTransitions(
+      spec,
+      position,
+      prev.activeGeofenceIds,
+      activeGeofenceIds,
+      state.geofences,
+      nextSimTimeSec,
+    );
+    tickGeofenceEvents.push(...transitions);
 
     nextVehicles[spec.id] = {
       ...prev,
@@ -647,6 +695,13 @@ export function stepFleetSimulation(
     vehicles: nextVehicles,
     alerts: newAlerts.slice(0, 16),
     eventLog: newEvents.slice(0, 24),
+    geofenceLog:
+      tickGeofenceEvents.length > 0
+        ? [...tickGeofenceEvents.reverse(), ...state.geofenceLog].slice(
+            0,
+            MAX_GEOFENCE_EVENTS,
+          )
+        : state.geofenceLog,
   };
 }
 
@@ -950,6 +1005,7 @@ export function injectRushOrder(
     stops: nextStops,
     baselineSolution: baseRes.solution,
     optimizedSolution: optRes.solution,
+    cvrpOptimalSnapshot: optRes.solution,
     comparison,
     vehicles: nextVehicles,
     rushOrderInjected: true,
@@ -970,5 +1026,326 @@ export function acknowledgeAlert(
     alerts: state.alerts.map((a) =>
       a.id === alertId ? { ...a, acknowledged: true } : a,
     ),
+  };
+}
+
+const CORRIDOR_ANCHORS: readonly { name: string; pos: LatLng }[] = [
+  { name: 'District 1 CBD', pos: { lat: 10.775, lng: 106.700 } },
+  { name: 'Thu Duc / Cat Lai', pos: { lat: 10.765, lng: 106.795 } },
+  { name: 'Thu Duc SHTP', pos: { lat: 10.848, lng: 106.805 } },
+  { name: 'Di An, Binh Duong', pos: { lat: 10.905, lng: 106.765 } },
+  { name: 'Thuan An / VSIP I', pos: { lat: 10.942, lng: 106.715 } },
+  { name: 'Bien Hoa, Dong Nai', pos: { lat: 10.942, lng: 106.865 } },
+  { name: 'District 7 / PMH', pos: { lat: 10.729, lng: 106.720 } },
+  { name: 'Binh Tan / West HCMC', pos: { lat: 10.758, lng: 106.608 } },
+  { name: 'Tan Binh / Airport', pos: { lat: 10.814, lng: 106.658 } },
+  { name: 'District 5 / Cho Lon', pos: { lat: 10.754, lng: 106.658 } },
+];
+
+/**
+ * Infers the nearest logistics corridor district name from WGS84 coordinates.
+ */
+export function inferCorridorDistrict(pos: LatLng): string {
+  let nearest = CORRIDOR_ANCHORS[0].name;
+  let bestDist = Infinity;
+  for (const anchor of CORRIDOR_ANCHORS) {
+    const d = roadDistanceKm(pos, anchor.pos, 1);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = anchor.name;
+    }
+  }
+  return nearest;
+}
+
+/**
+ * Drops a custom delivery stop onto the corridor map and immediately re-runs
+ * Baseline FIFO + Clarke-Wright + 2-Opt CVRP, returning updated routes and exact km delta.
+ */
+export function addCustomStopAndReoptimize(
+  state: FleetSimulationState,
+  input: CustomStopInput,
+): FleetSimulationState {
+  const customCount =
+    state.stops.filter((s) => s.id.startsWith('STOP-MAP-')).length + 1;
+  const clampedWeight = Math.round(
+    Math.min(2800, Math.max(80, Number.isFinite(input.weightKg) ? input.weightKg : 600)),
+  );
+  const volumeM3 = Number(Math.max(0.5, clampedWeight / 225).toFixed(1));
+  const district = input.district?.trim() || inferCorridorDistrict(input.position);
+  const prefix =
+    input.coldChainClass === 'FROZEN'
+      ? 'FRZ'
+      : input.coldChainClass === 'CHILLED'
+        ? 'CHL'
+        : 'AMB';
+  const stopId = `STOP-MAP-${String(customCount).padStart(2, '0')}`;
+  const stopCode = `${prefix}-M${String(customCount).padStart(2, '0')}`;
+  const label =
+    input.customerName?.trim() || `Map Drop #${customCount} (${district})`;
+  const labelVi =
+    input.customerNameVi?.trim() || `Điểm Giao Mới #${customCount} (${district})`;
+
+  const newStop: DeliveryStop = {
+    id: stopId,
+    code: stopCode,
+    customerName: label,
+    customerNameVi: labelVi,
+    district,
+    position: {
+      lat: Number(input.position.lat.toFixed(5)),
+      lng: Number(input.position.lng.toFixed(5)),
+    },
+    coldChainClass: input.coldChainClass,
+    weightKg: clampedWeight,
+    volumeM3,
+    timeWindowStartMin: 495,
+    timeWindowEndMin: 810,
+    serviceDurationMin: 10,
+    priority: 'HIGH',
+    cargoSummary: `Custom ${input.coldChainClass} Dispatch (${clampedWeight} kg)`,
+    cargoSummaryVi: `Đơn ${input.coldChainClass} Bổ Sung (${clampedWeight} kg)`,
+  };
+
+  const previousOptimizedKm = state.optimizedSolution.totalDistanceKm;
+  const nextStops = [...state.stops, newStop];
+
+  const baselineSolution = buildBaselineFifoSolution(
+    state.depot,
+    state.vehicleSpecs,
+    nextStops,
+    { dispatchStartMin: state.dispatchStartMin },
+  );
+  const optimizedSolution = solveCvrpClarkeWright2Opt(
+    state.depot,
+    state.vehicleSpecs,
+    nextStops,
+    { dispatchStartMin: state.dispatchStartMin },
+  );
+  const comparison = compareVrpSolutions(baselineSolution, optimizedSolution);
+
+  const assignedRoute = optimizedSolution.routes.find((r) =>
+    r.stopIds.includes(stopId),
+  );
+  const assignedSpec = assignedRoute
+    ? state.vehicleSpecs.find((v) => v.id === assignedRoute.vehicleId) ?? null
+    : null;
+  const kmDelta = Number(
+    (optimizedSolution.totalDistanceKm - previousOptimizedKm).toFixed(2),
+  );
+
+  const deltaInfo: CustomStopDeltaInfo = {
+    stopId,
+    stopCode,
+    assignedVehicleId: assignedSpec?.id ?? null,
+    assignedVehiclePlate: assignedSpec?.plate ?? null,
+    previousOptimizedKm,
+    newOptimizedKm: optimizedSolution.totalDistanceKm,
+    kmDelta,
+    solveTimeMs: optimizedSolution.computeTimeMs,
+  };
+
+  const nextVehicles = syncVehiclesToSolution(
+    state.vehicles,
+    state.vehicleSpecs,
+    optimizedSolution,
+    state.geofences,
+  );
+
+  const sign = kmDelta >= 0 ? '+' : '';
+  const event: DispatchEventEntry = {
+    id: `evt-map-stop-${stopId}-${Math.round(state.simTimeSec)}`,
+    simTimeSec: state.simTimeSec,
+    kind: 'OPTIMIZATION',
+    message: `Map Stop ${stopCode} (${clampedWeight} kg ${input.coldChainClass}) -> ${assignedSpec?.plate ?? 'Unassigned'}: ${sign}${kmDelta.toFixed(1)} km delta, CVRP solved in ${optimizedSolution.computeTimeMs.toFixed(2)}ms.`,
+    messageVi: `Điểm giao ${stopCode} (${clampedWeight} kg ${input.coldChainClass}) -> ${assignedSpec?.plate ?? 'Chưa gán'}: ${sign}${kmDelta.toFixed(1)} km, giải CVRP trong ${optimizedSolution.computeTimeMs.toFixed(2)}ms.`,
+  };
+
+  return {
+    ...state,
+    activeRouteView: 'OPTIMIZED',
+    stops: nextStops,
+    baselineSolution,
+    optimizedSolution,
+    cvrpOptimalSnapshot: optimizedSolution,
+    comparison,
+    vehicles: nextVehicles,
+    manualOverrides: {},
+    lastCustomStopDelta: deltaInfo,
+    eventLog: [event, ...state.eventLog].slice(0, 24),
+  };
+}
+
+/**
+ * Dispatcher Manual Stop Reorder Override: moves a stop Up/Down inside a truck's route,
+ * recalculates route km & ETAs, and compares Manual Override km vs CVRP Optimal km.
+ */
+export function reorderVehicleStopOnState(
+  state: FleetSimulationState,
+  vehicleId: string,
+  fromIndex: number,
+  toIndex: number,
+): FleetSimulationState {
+  const activeSol = getActiveSolution(state);
+  const reorderedSol = reorderStopsInVehicleRoute(
+    activeSol,
+    state.vehicleSpecs,
+    vehicleId,
+    fromIndex,
+    toIndex,
+    { dispatchStartMin: state.dispatchStartMin },
+  );
+
+  if (reorderedSol === activeSol) return state;
+
+  const isOptimizedView = state.activeRouteView === 'OPTIMIZED';
+  const nextOptimized = isOptimizedView ? reorderedSol : state.optimizedSolution;
+  const nextBaseline = isOptimizedView ? state.baselineSolution : reorderedSol;
+  const comparison = compareVrpSolutions(nextBaseline, nextOptimized);
+
+  const manualRoute = reorderedSol.routes.find((r) => r.vehicleId === vehicleId);
+  const optimalRoute = state.cvrpOptimalSnapshot.routes.find(
+    (r) => r.vehicleId === vehicleId,
+  );
+
+  const nextOverrides: Record<string, ManualOverrideSummary> = {
+    ...state.manualOverrides,
+  };
+
+  if (manualRoute && optimalRoute) {
+    const sameOrder =
+      manualRoute.stopIds.length === optimalRoute.stopIds.length &&
+      manualRoute.stopIds.every((id, i) => id === optimalRoute.stopIds[i]);
+
+    if (sameOrder && isOptimizedView) {
+      delete nextOverrides[vehicleId];
+    } else {
+      nextOverrides[vehicleId] = {
+        vehicleId,
+        manualDistanceKm: manualRoute.totalDistanceKm,
+        optimalDistanceKm: optimalRoute.totalDistanceKm,
+        deltaKm: Number(
+          (manualRoute.totalDistanceKm - optimalRoute.totalDistanceKm).toFixed(2),
+        ),
+        stopIds: [...manualRoute.stopIds],
+      };
+    }
+  }
+
+  const nextVehicles = syncVehiclesToSolution(
+    state.vehicles,
+    state.vehicleSpecs,
+    reorderedSol,
+    state.geofences,
+  );
+
+  const spec = state.vehicleSpecs.find((v) => v.id === vehicleId);
+  const deltaKm = nextOverrides[vehicleId]?.deltaKm ?? 0;
+  const sign = deltaKm >= 0 ? '+' : '';
+
+  const event: DispatchEventEntry = {
+    id: `evt-reorder-${vehicleId}-${fromIndex}-${toIndex}-${Math.round(state.simTimeSec)}`,
+    simTimeSec: state.simTimeSec,
+    kind: 'SYSTEM',
+    message: `Manual stop override on ${spec?.plate ?? vehicleId}: moved #${fromIndex + 1} -> #${toIndex + 1} (${sign}${deltaKm.toFixed(1)} km vs CVRP optimal).`,
+    messageVi: `Điều chỉnh thủ công tuyến ${spec?.plate ?? vehicleId}: đổi điểm #${fromIndex + 1} -> #${toIndex + 1} (${sign}${deltaKm.toFixed(1)} km so với CVRP tối ưu).`,
+  };
+
+  return {
+    ...state,
+    baselineSolution: nextBaseline,
+    optimizedSolution: nextOptimized,
+    comparison,
+    vehicles: nextVehicles,
+    manualOverrides: nextOverrides,
+    eventLog: [event, ...state.eventLog].slice(0, 24),
+  };
+}
+
+/**
+ * Restores one vehicle (or all vehicles) from dispatcher manual stop override
+ * back to the pure CVRP Clarke-Wright + 2-Opt optimal sequence.
+ */
+export function restoreVehicleOptimalOrder(
+  state: FleetSimulationState,
+  vehicleId?: string,
+): FleetSimulationState {
+  if (!vehicleId) {
+    const comparison = compareVrpSolutions(
+      state.baselineSolution,
+      state.cvrpOptimalSnapshot,
+    );
+    const nextVehicles = syncVehiclesToSolution(
+      state.vehicles,
+      state.vehicleSpecs,
+      state.cvrpOptimalSnapshot,
+      state.geofences,
+    );
+    return {
+      ...state,
+      activeRouteView: 'OPTIMIZED',
+      optimizedSolution: state.cvrpOptimalSnapshot,
+      comparison,
+      vehicles: nextVehicles,
+      manualOverrides: {},
+    };
+  }
+
+  const optimalRoute = state.cvrpOptimalSnapshot.routes.find(
+    (r) => r.vehicleId === vehicleId,
+  );
+  if (!optimalRoute) return state;
+
+  const updatedRoutes = state.optimizedSolution.routes.map((r) =>
+    r.vehicleId === vehicleId ? optimalRoute : r,
+  );
+  const totalDistanceKm = Number(
+    updatedRoutes.reduce((s, r) => s + r.totalDistanceKm, 0).toFixed(2),
+  );
+  const totalFuelLiters = Number(
+    updatedRoutes.reduce((s, r) => s + r.fuelLiters, 0).toFixed(2),
+  );
+  const totalCo2Kg = Number(
+    updatedRoutes.reduce((s, r) => s + r.co2Kg, 0).toFixed(2),
+  );
+  const totalCostUsd = Number(
+    updatedRoutes.reduce((s, r) => s + r.costUsd, 0).toFixed(2),
+  );
+  const totalCostVnd = updatedRoutes.reduce((s, r) => s + r.costVnd, 0);
+  const totalStopsServed = updatedRoutes.reduce((s, r) => s + r.stops.length, 0);
+  const totalOnTime = updatedRoutes.reduce((s, r) => s + r.onTimeStopCount, 0);
+
+  const restoredSol: VrpSolution = {
+    ...state.optimizedSolution,
+    routes: updatedRoutes,
+    totalDistanceKm,
+    totalFuelLiters,
+    totalCo2Kg,
+    totalCostUsd,
+    totalCostVnd,
+    onTimePct:
+      totalStopsServed > 0
+        ? Number(((totalOnTime / totalStopsServed) * 100).toFixed(1))
+        : 100,
+  };
+
+  const nextOverrides = { ...state.manualOverrides };
+  delete nextOverrides[vehicleId];
+
+  const comparison = compareVrpSolutions(state.baselineSolution, restoredSol);
+  const nextVehicles = syncVehiclesToSolution(
+    state.vehicles,
+    state.vehicleSpecs,
+    restoredSol,
+    state.geofences,
+  );
+
+  return {
+    ...state,
+    activeRouteView: 'OPTIMIZED',
+    optimizedSolution: restoredSol,
+    comparison,
+    vehicles: nextVehicles,
+    manualOverrides: nextOverrides,
   };
 }

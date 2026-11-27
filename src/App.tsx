@@ -1,5 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { A4PrintManifest } from './components/A4PrintManifest';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { CorridorVectorMap } from './components/CorridorVectorMap';
 import { FleetRosterPanel } from './components/FleetRosterPanel';
 import {
@@ -13,6 +19,7 @@ import {
   RightControlPanel,
   type RightPanelTab,
 } from './components/RightControlPanel';
+import { ShiftPlaybackBar } from './components/ShiftPlaybackBar';
 import { TopCommandBar } from './components/TopCommandBar';
 import {
   CORRIDOR_GEOFENCES,
@@ -29,22 +36,33 @@ import {
 } from './engines/dispatchExportEngine';
 import {
   acknowledgeAlert,
+  addCustomStopAndReoptimize,
   createInitialSimulationState,
   getActiveSolution,
   injectReeferCompressorFault,
   injectRushOrder,
+  reorderVehicleStopOnState,
   repairReeferCompressor,
+  restoreVehicleOptimalOrder,
   runFleetOptimization,
   setActiveRouteView,
   stepFleetSimulation,
   toggleThuThiemCongestion,
 } from './engines/fleetTelemetryEngine';
+import { updateGeofenceRadiusOnState } from './engines/geofenceLogEngine';
+import {
+  computeShiftPlaybackSnapshot,
+  shiftMinuteToProgressPct,
+} from './engines/shiftPlaybackEngine';
 import type {
   ActiveRouteView,
+  CustomStopInput,
   FleetSimulationState,
   LanguageCode,
 } from './engines/types';
 import { TRANSLATIONS } from './i18n/translations';
+
+const A4PrintManifest = lazy(() => import('./components/A4PrintManifest'));
 
 type MobileView = 'map' | 'fleet' | 'optimizer';
 
@@ -103,20 +121,73 @@ export const App: React.FC = () => {
   const [showBaselineGhost, setShowBaselineGhost] = useState(true);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>('map');
+  const [playbackPct, setPlaybackPct] = useState<number | null>(null);
+  const [playbackPlaying, setPlaybackPlaying] = useState(false);
+  const [deltaDismissedId, setDeltaDismissedId] = useState<string | null>(null);
   const isDesktop = useIsDesktop();
 
   const t = TRANSLATIONS[lang];
+  const isScrubbing = playbackPct !== null;
 
-  // Deterministic live fleet telemetry simulation loop
+  // Deterministic live fleet telemetry simulation loop (paused automatically while scrubbing shift replay)
   useEffect(() => {
-    if (!simState.running) return;
+    if (!simState.running || isScrubbing) return;
     const timer = window.setInterval(() => {
       setSimState((prev) =>
         stepFleetSimulation(prev, 18 * prev.speedMultiplier),
       );
     }, 450);
     return () => window.clearInterval(timer);
-  }, [simState.running]);
+  }, [simState.running, isScrubbing]);
+
+  // Animated Full-Shift Playback loop (08:00 -> 17:00)
+  useEffect(() => {
+    if (!playbackPlaying) return;
+    const timer = window.setInterval(() => {
+      setPlaybackPct((prev) => {
+        const curr = prev ?? 0;
+        const next = curr + 1.25;
+        if (next >= 100) {
+          setPlaybackPlaying(false);
+          return 100;
+        }
+        return Number(next.toFixed(1));
+      });
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [playbackPlaying]);
+
+  const playbackSnapshot = useMemo(() => {
+    if (playbackPct === null) return null;
+    return computeShiftPlaybackSnapshot(simState, playbackPct);
+  }, [simState, playbackPct]);
+
+  const displayVehicles = playbackSnapshot
+    ? playbackSnapshot.vehicles
+    : simState.vehicles;
+  const displayGeofenceLog = playbackSnapshot
+    ? playbackSnapshot.geofenceEventsUpToTime
+    : simState.geofenceLog;
+
+  const liveMetrics = useMemo(() => {
+    const activeSol = getActiveSolution(simState);
+    let completed = 0;
+    let fuel = 0;
+    for (const spec of simState.vehicleSpecs) {
+      const v = simState.vehicles[spec.id];
+      if (!v) continue;
+      completed += v.completedStopIds.length;
+      fuel += (v.distanceTraveledKm * spec.fuelLitersPer100Km) / 100;
+    }
+    const shiftMin = simState.dispatchStartMin + simState.simTimeSec / 60;
+    return {
+      shiftMin,
+      progressPct: shiftMinuteToProgressPct(shiftMin),
+      completedStops: completed,
+      totalStops: activeSol.totalStopsServed,
+      fuelBurnedLiters: Number(fuel.toFixed(1)),
+    };
+  }, [simState]);
 
   const handleSelectVehicle = useCallback((vehicleId: string) => {
     setSelectedVehicleId(vehicleId);
@@ -134,6 +205,8 @@ export const App: React.FC = () => {
   }, []);
 
   const handleToggleRun = useCallback(() => {
+    setPlaybackPct(null);
+    setPlaybackPlaying(false);
     setSimState((prev) => ({ ...prev, running: !prev.running }));
   }, []);
 
@@ -161,6 +234,9 @@ export const App: React.FC = () => {
   const handleResetShift = useCallback(() => {
     setSimState(buildFreshSimulation());
     setSelectedVehicleId(null);
+    setPlaybackPct(null);
+    setPlaybackPlaying(false);
+    setDeltaDismissedId(null);
     setRightTab('optimizer');
   }, []);
 
@@ -172,12 +248,58 @@ export const App: React.FC = () => {
     setSimState((prev) => repairReeferCompressor(prev, vehicleId));
   }, []);
 
+  const handleAddCustomStop = useCallback((input: CustomStopInput) => {
+    setDeltaDismissedId(null);
+    setSimState((prev) => addCustomStopAndReoptimize(prev, input));
+  }, []);
+
+  const handleChangeGeofenceRadius = useCallback(
+    (geofenceId: string, radiusKm: number) => {
+      setSimState((prev) =>
+        updateGeofenceRadiusOnState(prev, geofenceId, radiusKm),
+      );
+    },
+    [],
+  );
+
+  const handleReorderStop = useCallback(
+    (vehicleId: string, fromIndex: number, toIndex: number) => {
+      setSimState((prev) =>
+        reorderVehicleStopOnState(prev, vehicleId, fromIndex, toIndex),
+      );
+    },
+    [],
+  );
+
+  const handleRestoreOptimal = useCallback((vehicleId: string) => {
+    setSimState((prev) => restoreVehicleOptimalOrder(prev, vehicleId));
+  }, []);
+
+  const handleScrubChange = useCallback((pct: number) => {
+    setPlaybackPlaying(false);
+    setPlaybackPct(pct);
+  }, []);
+
+  const handleTogglePlaybackPlay = useCallback(() => {
+    setPlaybackPlaying((wasPlaying) => {
+      if (!wasPlaying) {
+        setPlaybackPct((prev) => (prev === null || prev >= 99 ? 0 : prev));
+      }
+      return !wasPlaying;
+    });
+  }, []);
+
+  const handleReturnToLive = useCallback(() => {
+    setPlaybackPlaying(false);
+    setPlaybackPct(null);
+  }, []);
+
   const handleExportCsv = useCallback(() => {
     const activeSol = getActiveSolution(simState);
     const csv = generateDispatchCsv(
       activeSol,
       simState.vehicleSpecs,
-      simState.vehicles,
+      displayVehicles,
       lang,
     );
     const suffix = activeSol.mode === 'OPTIMIZED_CW_2OPT' ? 'optimized' : 'baseline';
@@ -186,7 +308,7 @@ export const App: React.FC = () => {
       `fleetpulse-dispatch-${suffix}-${lang}.csv`,
       'text/csv;charset=utf-8',
     );
-  }, [simState, lang]);
+  }, [simState, displayVehicles, lang]);
 
   const handleExportJson = useCallback(() => {
     const activeSol = getActiveSolution(simState);
@@ -194,14 +316,14 @@ export const App: React.FC = () => {
       activeSol,
       simState.comparison,
       simState.vehicleSpecs,
-      simState.vehicles,
+      displayVehicles,
     );
     triggerBlobDownload(
       json,
       'fleetpulse-dispatch-snapshot.json',
       'application/json;charset=utf-8',
     );
-  }, [simState]);
+  }, [simState, displayVehicles]);
 
   const manifestData = useMemo(() => {
     const activeSol = getActiveSolution(simState);
@@ -209,15 +331,60 @@ export const App: React.FC = () => {
       activeSol,
       simState.comparison,
       simState.vehicleSpecs,
-      simState.vehicles,
+      displayVehicles,
     );
-  }, [simState]);
+  }, [simState, displayVehicles]);
 
   const handleTriggerPrint = useCallback(() => {
     window.print();
   }, []);
 
   const unackedCount = simState.alerts.filter((a) => !a.acknowledged).length;
+  const visibleCustomDelta =
+    simState.lastCustomStopDelta &&
+    simState.lastCustomStopDelta.stopId !== deltaDismissedId
+      ? simState.lastCustomStopDelta
+      : null;
+
+  const renderMapWorkspace = (mobileSelectHook?: (vid: string) => void) => (
+    <div className="flex flex-col h-full w-full min-h-0 overflow-hidden">
+      <div className="flex-1 min-h-0 relative">
+        <CorridorVectorMap
+          state={simState}
+          displayVehicles={displayVehicles}
+          displayGeofenceLog={displayGeofenceLog}
+          t={t}
+          lang={lang}
+          nightMap={nightMap}
+          selectedVehicleId={selectedVehicleId}
+          showBaselineGhost={showBaselineGhost}
+          onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
+          onSelectVehicle={mobileSelectHook ?? handleSelectVehicle}
+          onAddCustomStop={handleAddCustomStop}
+          onChangeGeofenceRadius={handleChangeGeofenceRadius}
+          lastCustomStopDelta={visibleCustomDelta}
+          onDismissDelta={() =>
+            setDeltaDismissedId(simState.lastCustomStopDelta?.stopId ?? null)
+          }
+        />
+      </div>
+      <ShiftPlaybackBar
+        isScrubbing={isScrubbing}
+        playbackPlaying={playbackPlaying}
+        progressPct={playbackPct ?? liveMetrics.progressPct}
+        snapshot={playbackSnapshot}
+        liveShiftMin={liveMetrics.shiftMin}
+        liveCompletedStops={liveMetrics.completedStops}
+        liveTotalStops={liveMetrics.totalStops}
+        liveFuelBurnedLiters={liveMetrics.fuelBurnedLiters}
+        nightMap={nightMap}
+        t={t}
+        onScrubChange={handleScrubChange}
+        onTogglePlaybackPlay={handleTogglePlaybackPlay}
+        onReturnToLive={handleReturnToLive}
+      />
+    </div>
+  );
 
   return (
     <>
@@ -253,6 +420,7 @@ export const App: React.FC = () => {
               {!leftCollapsed && (
                 <FleetRosterPanel
                   state={simState}
+                  displayVehicles={displayVehicles}
                   t={t}
                   lang={lang}
                   nightMap={nightMap}
@@ -288,18 +456,9 @@ export const App: React.FC = () => {
               )}
             </button>
 
-            {/* Center Interactive GIS Vector Map Centerpiece */}
+            {/* Center Interactive GIS Vector Map Centerpiece + Shift Playback Bar */}
             <section className="flex-1 min-w-0 h-full relative">
-              <CorridorVectorMap
-                state={simState}
-                t={t}
-                lang={lang}
-                nightMap={nightMap}
-                selectedVehicleId={selectedVehicleId}
-                showBaselineGhost={showBaselineGhost}
-                onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
-                onSelectVehicle={handleSelectVehicle}
-              />
+              {renderMapWorkspace()}
             </section>
 
             {/* Right Panel Collapse Handle */}
@@ -331,6 +490,8 @@ export const App: React.FC = () => {
               {!rightCollapsed && (
                 <RightControlPanel
                   state={simState}
+                  displayVehicles={displayVehicles}
+                  displayGeofenceLog={displayGeofenceLog}
                   t={t}
                   lang={lang}
                   nightMap={nightMap}
@@ -340,6 +501,8 @@ export const App: React.FC = () => {
                   onSelectVehicle={handleSelectVehicle}
                   onOptimizeRoutes={handleOptimizeRoutes}
                   onSwitchRouteView={handleSwitchRouteView}
+                  onReorderStop={handleReorderStop}
+                  onRestoreOptimal={handleRestoreOptimal}
                   onRepairCompressor={handleRepairCompressor}
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
@@ -351,25 +514,16 @@ export const App: React.FC = () => {
         ) : (
           <main className="flex flex-1 min-h-0 flex-col overflow-hidden">
             <div className="flex-1 min-h-0 overflow-hidden relative">
-              {mobileView === 'map' && (
-                <CorridorVectorMap
-                  state={simState}
-                  t={t}
-                  lang={lang}
-                  nightMap={nightMap}
-                  selectedVehicleId={selectedVehicleId}
-                  showBaselineGhost={showBaselineGhost}
-                  onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
-                  onSelectVehicle={(vid) => {
-                    handleSelectVehicle(vid);
-                    setMobileView('optimizer');
-                  }}
-                />
-              )}
+              {mobileView === 'map' &&
+                renderMapWorkspace((vid) => {
+                  handleSelectVehicle(vid);
+                  setMobileView('optimizer');
+                })}
 
               {mobileView === 'fleet' && (
                 <FleetRosterPanel
                   state={simState}
+                  displayVehicles={displayVehicles}
                   t={t}
                   lang={lang}
                   nightMap={nightMap}
@@ -390,6 +544,8 @@ export const App: React.FC = () => {
               {mobileView === 'optimizer' && (
                 <RightControlPanel
                   state={simState}
+                  displayVehicles={displayVehicles}
+                  displayGeofenceLog={displayGeofenceLog}
                   t={t}
                   lang={lang}
                   nightMap={nightMap}
@@ -399,6 +555,8 @@ export const App: React.FC = () => {
                   onSelectVehicle={handleSelectVehicle}
                   onOptimizeRoutes={handleOptimizeRoutes}
                   onSwitchRouteView={handleSwitchRouteView}
+                  onReorderStop={handleReorderStop}
+                  onRestoreOptimal={handleRestoreOptimal}
                   onRepairCompressor={handleRepairCompressor}
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
@@ -460,15 +618,19 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* Printable A4 Driver Dispatch Manifest + Screen Preview Modal */}
-      <A4PrintManifest
-        manifest={manifestData}
-        t={t}
-        lang={lang}
-        isModalOpen={printModalOpen}
-        onCloseModal={() => setPrintModalOpen(false)}
-        onTriggerPrint={handleTriggerPrint}
-      />
+      {/* Lazy-Loaded Printable A4 Driver Dispatch Manifest + Screen Preview Modal */}
+      {printModalOpen && (
+        <Suspense fallback={null}>
+          <A4PrintManifest
+            manifest={manifestData}
+            t={t}
+            lang={lang}
+            isModalOpen={printModalOpen}
+            onCloseModal={() => setPrintModalOpen(false)}
+            onTriggerPrint={handleTriggerPrint}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

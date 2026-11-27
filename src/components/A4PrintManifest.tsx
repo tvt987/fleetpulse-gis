@@ -214,3 +214,5 @@ export const A4PrintManifest: React.FC<A4PrintManifestProps> = ({
     </>
   );
 };
+
+export default A4PrintManifest;

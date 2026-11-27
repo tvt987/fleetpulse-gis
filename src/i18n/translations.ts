@@ -135,6 +135,36 @@ export interface Translations {
   mobileMap: string;
   mobileFleet: string;
   mobileOptimizer: string;
+  // v2.0 Add Stop on Map
+  addStopOnMap: string;
+  addStopHint: string;
+  newStopPopoverTitle: string;
+  stopLabelPlaceholder: string;
+  cargoWeightKg: string;
+  coldChainTier: string;
+  confirmAddStop: string;
+  cancelAction: string;
+  // v2.0 Shift Playback Scrub Bar
+  shiftPlayback: string;
+  returnToLive: string;
+  scrubbingActive: string;
+  fuelBurned: string;
+  stopsDelivered: string;
+  // v2.0 Geofence Radius Editor & Live Event Log
+  geofenceEditorTitle: string;
+  geofenceRadius: string;
+  vehiclesInside: string;
+  geofenceLiveStream: string;
+  noGeofenceEvents: string;
+  eventEnter: string;
+  eventExit: string;
+  // v2.0 Manual Stop Reorder Override
+  manualOverrideBadge: string;
+  manualOverrideLabel: string;
+  cvrpOptimalLabel: string;
+  restoreOptimal: string;
+  moveStopUp: string;
+  moveStopDown: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, Translations> = {
@@ -266,6 +296,32 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     mobileMap: 'Live Map',
     mobileFleet: 'Fleet & IoT',
     mobileOptimizer: 'Optimizer',
+    addStopOnMap: 'Add Stop on Map',
+    addStopHint: 'Click anywhere on corridor map to drop stop',
+    newStopPopoverTitle: 'New Delivery Stop',
+    stopLabelPlaceholder: 'Customer or warehouse name',
+    cargoWeightKg: 'Cargo Weight (kg)',
+    coldChainTier: 'Cold-Chain Tier',
+    confirmAddStop: 'Drop & Re-Optimize',
+    cancelAction: 'Cancel',
+    shiftPlayback: 'Shift Playback',
+    returnToLive: 'Live Telemetry',
+    scrubbingActive: 'REPLAY',
+    fuelBurned: 'Fuel',
+    stopsDelivered: 'Stops',
+    geofenceEditorTitle: 'Geofence Radius Editor',
+    geofenceRadius: 'Perimeter Radius',
+    vehiclesInside: 'Trucks Inside',
+    geofenceLiveStream: 'Live Entry / Exit Log',
+    noGeofenceEvents: 'Adjust radius or advance telemetry to stream events.',
+    eventEnter: 'ENTER',
+    eventExit: 'EXIT',
+    manualOverrideBadge: 'MANUAL OVERRIDE',
+    manualOverrideLabel: 'Dispatcher Override',
+    cvrpOptimalLabel: 'CVRP Optimal',
+    restoreOptimal: 'Restore Optimal',
+    moveStopUp: 'Move stop earlier',
+    moveStopDown: 'Move stop later',
   },
   vi: {
     brandTitle: 'FleetPulse GIS',
@@ -395,5 +451,31 @@ export const TRANSLATIONS: Record<LanguageCode, Translations> = {
     mobileMap: 'Bản Đồ',
     mobileFleet: 'Đội Xe',
     mobileOptimizer: 'Tối Ưu',
+    addStopOnMap: 'Thêm Điểm Trên Bản Đồ',
+    addStopHint: 'Nhấn bất kỳ vị trí nào trên bản đồ để thả điểm giao',
+    newStopPopoverTitle: 'Thêm Điểm Giao Hàng Mới',
+    stopLabelPlaceholder: 'Tên khách hàng hoặc kho nhận',
+    cargoWeightKg: 'Khối Lượng Hàng (kg)',
+    coldChainTier: 'Phân Loại Chuỗi Lạnh',
+    confirmAddStop: 'Thả Điểm & Tối Ưu CVRP',
+    cancelAction: 'Hủy',
+    shiftPlayback: 'Tua Ca Giao Hàng',
+    returnToLive: 'Về Trực Tiếp',
+    scrubbingActive: 'XEM LẠI',
+    fuelBurned: 'Nhiên Liệu',
+    stopsDelivered: 'Đã Giao',
+    geofenceEditorTitle: 'Chỉnh Bán Kính Geofence',
+    geofenceRadius: 'Bán Kính Vùng',
+    vehiclesInside: 'Xe Trong Vùng',
+    geofenceLiveStream: 'Nhật Ký Ra / Vào Vùng',
+    noGeofenceEvents: 'Điều chỉnh bán kính hoặc chạy mô phỏng để xem sự kiện.',
+    eventEnter: 'VÀO VÙNG',
+    eventExit: 'RA VÙNG',
+    manualOverrideBadge: 'CHỈNH THỦ CÔNG',
+    manualOverrideLabel: 'Tuyến Chỉnh Tay',
+    cvrpOptimalLabel: 'CVRP Tối Ưu',
+    restoreOptimal: 'Khôi Phục Tối Ưu',
+    moveStopUp: 'Đưa điểm lên trước',
+    moveStopDown: 'Đưa điểm xuống sau',
   },
 };

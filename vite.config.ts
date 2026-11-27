@@ -10,8 +10,28 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ['react', 'react-dom'],
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+            return 'vendor-react';
+          }
+          if (id.includes('/src/data/corridorData')) {
+            return 'corridor-data';
+          }
+          if (
+            id.includes('/src/engines/vrpSolverEngine') ||
+            id.includes('/src/engines/geoMathEngine')
+          ) {
+            return 'engine-vrp';
+          }
+          if (
+            id.includes('/src/engines/fleetTelemetryEngine') ||
+            id.includes('/src/engines/geofenceLogEngine') ||
+            id.includes('/src/engines/shiftPlaybackEngine') ||
+            id.includes('/src/engines/dispatchExportEngine')
+          ) {
+            return 'engine-telemetry';
+          }
+          return undefined;
         },
       },
     },
