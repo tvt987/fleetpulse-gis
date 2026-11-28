@@ -28,7 +28,7 @@ app.MapGet("/health", () => Results.Ok(new
 {
     status = "healthy",
     service = "FleetPulse.Api",
-    version = "3.0.0",
+    version = "4.0.0",
     runtime = $".NET {Environment.Version.Major}.{Environment.Version.Minor}",
     timestampUtc = DateTimeOffset.UtcNow,
 }));

@@ -1,6 +1,6 @@
-# FleetPulse GIS v3.0
+# FleetPulse GIS v4.0
 
-**Enterprise Last-Mile CVRP, Cold-Chain Thermal Excursion & Carbon-Efficient EV Fleet Optimizer** (`.NET 10` Clean Architecture Backend + `React 19` Interactive GIS Frontend) — engineered for high-density logistics corridors (**Ho Chi Minh City · Binh Duong · Dong Nai**).
+**Live 3D Urban Logistics Digital Twin, Autonomous Cold-Chain Delivery Drones & Click-to-Drop Storm/Jam CVRP Command** (`.NET 10` Clean Architecture Backend + `React 19` + `Three.js` WebGL Urban Twin & Interactive GIS Frontend) — engineered for high-density logistics corridors (**Ho Chi Minh City · Binh Duong · Dong Nai**).
 
 - **Live Control Room:** [https://tvt987.github.io/fleetpulse-gis/](https://tvt987.github.io/fleetpulse-gis/)
 - **OpenAPI 3.1 Contract:** [`docs/openapi.yaml`](docs/openapi.yaml)
@@ -12,17 +12,17 @@
 
 ```mermaid
 flowchart LR
-    subgraph Edge["In-Cab Cold-Chain IoT"]
-        GPS["OBD-II GPS & BLE Reefer Probes\n(-18C / +2..+8C / +12C / Ambient)"]
+    subgraph Edge["In-Cab Cold-Chain IoT & UAV Telemetry"]
+        GPS["OBD-II GPS, BLE Reefer Probes & UAV Links\n(-18C / +2..+8C / +12C / Ambient · ALT 45-110m)"]
     end
 
-    subgraph ControlRoom["React 19 + TypeScript GIS Frontend (Nginx / GH Pages)"]
-        UI["Daylight Cartographic Map\n(Canvas Graticule + Pan/Zoom SVG)"]
-        ENG["Edge Engines: CVRP CW+2-Opt,\nCold-Chain USP MKT Lab, EV 60-Mo TCO Lab,\nShift Playback 08:00-17:00, Geofence Log"]
+    subgraph ControlRoom["React 19 + Three.js WebGL Digital Twin & GIS (Nginx / GH Pages)"]
+        UI["3D Saigon City & Drone Twin (60fps WebGL)\n+ 1-Click 2D Vector GIS Switcher"]
+        ENG["Edge Engines: Hazard-Aware A* + Drone Air-Bypass,\nCVRP CW+2-Opt, Cold-Chain USP MKT Lab, EV 60-Mo TCO Lab,\nShift Playback 08:00-17:00, Geofence Log"]
     end
 
     subgraph Backend[".NET 10 Clean Architecture API"]
-        API["FleetPulse.Api (Minimal API)\n/health · /routes/optimize · /telemetry/ingest\n/fleet/summary · /coldchain/thermal-simulate · /fleet/electrification-roi"]
+        API["FleetPulse.Api (Minimal API v4.0)\n/health · /routes/optimize · /telemetry/ingest\n/fleet/summary · /coldchain/thermal-simulate · /fleet/electrification-roi"]
         DOM["FleetPulse.Domain\nGeoMathCalculator · CvrpSolver · ColdChainTelemetryAnalyzer\nColdChainThermalSimulator · FleetElectrificationAnalyzer"]
     end
 
@@ -43,9 +43,15 @@ flowchart LR
 
 ---
 
-## v3.0 Masterwork Capabilities
+## v4.0 Masterwork Capabilities
 
-### Frontend Cartographic Control Room & Lazy Analytics Labs (`src/`)
+### Live 3D Ho Chi Minh City Digital Twin & Autonomous Drone Command (`src/`)
+- **60fps 3D Tilted Urban City Twin (`UrbanCityTwin3D.tsx`, lazy-loaded + `urbanDroneTwinEngine.ts`):**
+  - Renders an architectural `deck.gl`-style Ho Chi Minh City digital twin featuring procedurally illuminated skyline towers (**Landmark 81**, **Bitexco Financial Tower** with cantilevered helipad, **Thu Thiem Peninsula**, **Ba Son Cable-Stayed Bridge**, **Saigon River**, **Binh Thanh Sky-Vertiport**, and **Tan Son Nhat Aviation No-Fly Corridor**).
+  - Primary Stage Switcher (`[3D CITY & DRONE TWIN | 2D VECTOR GIS]`) makes the interactive 3D Twin the default hero stage while preserving 1-click access to the full 2D Southern Corridor CVRP map.
+  - **Direct 3D Click-to-Drop Storm/Jam Hazard Domes & `<1ms` Hazard-Aware A\* Rerouting:** Click any road coordinate in `Drop Flood` / `Drop Jam` mode (or launch 1-Click **`Simulate Monsoon Storm (3 Floods)`**) to spawn pulsing crimson/amber geodesic hazard domes with animated ground ripples; refrigerated delivery vans dynamically detour around flooded intersections in `< 1 ms` while dashed crimson ghosts show abandoned segments.
+  - **Autonomous Cold-Chain Quadcopter Fleet (`DRN-01..03`):** Computes elevated 3D Cubic Bezier flight arcs (`45m–110m` altitude) avoiding the Tan Son Nhat No-Fly Cylinder, automatically dispatching luminous **Electric Violet `FLOOD AIR-BYPASS`** arcs directly over flood domes while tracking battery SoC, cold-box temperature (`-18.5°C` / `+3.2°C`), and exact **SLA minutes saved vs ground trucks**.
+  - **Interactive `Add Urgent Stop` + Cinematic Follow-Cam (`Isometric | Drone Follow | Street Chase`):** Click anywhere in the 3D city to drop a STAT delivery beacon and splice it straight into ground CVRP + drone dispatch; click any 3D van or quadcopter (or fleet strip chip) to lock a smooth chase camera with floating live telemetry HUD.
 - **Live Cold-Chain Thermal Excursion & Spoilage Risk Lab (`coldChainThermalEngine.ts` + lazy `ColdChainThermalPanel.tsx`):**
   - Integrates Newton's Law of Heating/Cooling across a 9-hour delivery shift (`08:00–17:00`) for **`-18°C Frozen Pharma/Seafood`**, **`+2°C–+8°C Vaccine Biologics`**, and **`+12°C Fresh Produce`** under tropical Ho Chi Minh City ambient heat (`24–42°C`, default `34°C`), door-open dwell durations (`2–12 min/stop`), and 1-click fault injection (**`REEFER_FAULT`** & **`DOOR_AJAR`**).
   - Computes exact **USP `<1079>` / ICH Q1A Mean Kinetic Temperature (MKT)** ($\Delta H / R = 10{,}000\text{ K}$), **Time-to-Breach countdown (minutes)**, **Spoilage Risk (`LOW` / `ELEVATED` / `HIGH` / `CRITICAL`)**, and **Cargo Value at Risk (VND & USD)**.
@@ -126,14 +132,14 @@ dotnet run --project backend/src/FleetPulse.Api/FleetPulse.Api.csproj
 
 ---
 
-## Verification & Bundle Benchmarks (v3.0.0)
+## Verification & Bundle Benchmarks (v4.0.0)
 
 | Verification Gate | Result | Details |
 | :--- | :--- | :--- |
-| **Gate 1 · Frontend Unit Tests (`npm test`)** | **118 / 118 PASSED** | 8 Vitest suites (`geoMath`, `vrpSolver`, `fleetTelemetry`, `dispatchExport`, `geofenceLog`, `shiftPlayback`, `coldChainThermal`, `evFleetCarbon`) |
-| **Gate 2 · Production Bundle (`npm run build`)** | **0 Errors (`index` < 110 kB)** | `index` **93.78 kB** (21.72 kB gz) · `vendor-react` 223.05 kB · `engine-telemetry` 32.27 kB · `corridor-data` 19.06 kB · `engine-vrp` 14.32 kB · `i18n-locales` 10.88 kB · Lazy `ColdChainThermalPanel` 15.20 kB · Lazy `EvCarbonTradeoffLab` 13.05 kB · Lazy `engine-coldchain` 6.52 kB · Lazy `engine-evcarbon` 2.71 kB · Lazy `A4PrintManifest` 7.29 kB · Lazy `GeofenceEditorCard` 4.75 kB · Lazy `ThermalChart` 3.18 kB |
-| **Gate 3 · Backend Tests (`dotnet test`)** | **34 / 34 PASSED** | `.NET 10.0` xUnit + `WebApplicationFactory<Program>`, `0` warnings (`TreatWarningsAsErrors=true`) covering CVRP, Telemetry/Geofences, Cold-Chain Thermal Simulation & EV Electrification ROI |
-| **Gate 4 · Playwright E2E (`1440x900` & `390x844`)** | **100% GREEN** | `0` console errors, `0` page errors, `0` failed requests, `0px` horizontal overflow on desktop & mobile; verified `REEFER_FAULT` live shift (`MKT +4.9°C -> +21.1°C`, `Time-to-Breach 25 min`, `CRITICAL` alert & Emergency Cold-Depot Reroute), EV 60-Mo TCO Crossover SVG (`Month 25`, `15 -> 35` van live scaling `182.4 t -> 425.6 t CO2e/yr`), Click-to-Add CVRP map (`-28.6%`), Strict CSP & zero emojis |
+| **Gate 1 · Frontend Unit Tests (`npm test`)** | **146 / 146 PASSED** | 9 Vitest suites (`urbanDroneTwin` [28 tests], `geoMath`, `vrpSolver`, `fleetTelemetry`, `dispatchExport`, `geofenceLog`, `shiftPlayback`, `coldChainThermal`, `evFleetCarbon`) |
+| **Gate 2 · Production Bundle (`npm run build`)** | **0 Errors (`index` < 100 kB)** | `index` **72.49 kB** (16.03 kB gz) · `vendor-react` 223.05 kB · Lazy `UrbanCityTwin3D` 36.07 kB · Lazy `engine-urbandrone` 20.53 kB · Lazy `vendor-three` 556.71 kB (138.58 kB gz) · Lazy `CorridorVectorMap` 26.63 kB · `engine-telemetry` 32.27 kB · `corridor-data` 19.06 kB · `engine-vrp` 14.32 kB · `i18n-locales` 10.88 kB · Lazy Labs & Manifest chunks cleanly code-split |
+| **Gate 3 · Backend Tests (`dotnet test`)** | **34 / 34 PASSED** | `.NET 10.0` xUnit + `WebApplicationFactory<Program>`, `0` warnings (`TreatWarningsAsErrors=true`), health metadata `4.0.0` |
+| **Gate 4 · Playwright E2E (`1440x900` & `390x844`)** | **100% GREEN** | `0` console errors, `0` page errors, `0` failed requests, `0px` horizontal overflow on desktop & mobile; verified 3D Saigon skyline WebGL render, Click-to-Drop Monsoon Flood domes + 1-Click Storm (`3 HAZARDS · 4 REROUTED · DRONES -60m SLA`), Drone Follow-Cam (`DRN-01 · ALT 92m · FLOOD AIR-BYPASS`), Street Chase Cam (`VN-51D-882.19 · A* 0.26ms`), 3D Urgent Stop splice synced into 2D CVRP (`-31.3%`), Strict CSP & zero emojis |
 
 ---
 

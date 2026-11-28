@@ -6,12 +6,13 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { CorridorVectorMap } from './components/CorridorVectorMap';
 import { FleetRosterPanel } from './components/FleetRosterPanel';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  Cube3DIcon,
   LayersIcon,
+  MapVectorIcon,
   RouteOptimizeIcon,
   TruckIcon,
 } from './components/Icons';
@@ -63,8 +64,15 @@ import type {
 import { TRANSLATIONS } from './i18n/translations';
 
 const A4PrintManifest = lazy(() => import('./components/A4PrintManifest'));
+const UrbanCityTwin3D = lazy(() => import('./components/UrbanCityTwin3D'));
+const CorridorVectorMap = lazy(() =>
+  import('./components/CorridorVectorMap').then((mod) => ({
+    default: mod.CorridorVectorMap,
+  })),
+);
 
 type MobileView = 'map' | 'fleet' | 'optimizer';
+type MapStageMode = '3D_TWIN' | '2D_GIS';
 
 function useIsDesktop(): boolean {
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
@@ -121,6 +129,7 @@ export const App: React.FC = () => {
   const [showBaselineGhost, setShowBaselineGhost] = useState(true);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>('map');
+  const [mapStageMode, setMapStageMode] = useState<MapStageMode>('3D_TWIN');
   const [playbackPct, setPlaybackPct] = useState<number | null>(null);
   const [playbackPlaying, setPlaybackPlaying] = useState(false);
   const [deltaDismissedId, setDeltaDismissedId] = useState<string | null>(null);
@@ -373,25 +382,97 @@ export const App: React.FC = () => {
 
   const renderMapWorkspace = (mobileSelectHook?: (vid: string) => void) => (
     <div className="flex flex-col h-full w-full min-h-0 overflow-hidden">
+      {/* Primary Stage Switcher Ribbon directly atop Main Dispatch Canvas */}
+      <div
+        data-testid="primary-stage-switcher"
+        className={`shrink-0 h-10 px-2.5 sm:px-3 border-b flex items-center justify-between gap-2 z-20 ${
+          mapStageMode === '3D_TWIN' || nightMap
+            ? 'bg-[#081224] border-[#1E3A5F] text-[#F8FAFC]'
+            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]'
+        }`}
+      >
+        <div className="inline-flex items-center p-0.5 rounded-lg bg-[#040B16]/70 border border-[#1E3A5F]/80">
+          <button
+            type="button"
+            onClick={() => setMapStageMode('3D_TWIN')}
+            data-testid="stage-switch-3d"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] sm:text-[11px] font-extrabold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
+              mapStageMode === '3D_TWIN'
+                ? 'bg-[#0EA5E9] text-[#04101F] shadow-sm'
+                : 'text-[#94A3B8] hover:text-white'
+            }`}
+          >
+            <Cube3DIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {lang === 'vi' ? '3D ĐÔ THỊ & DRONE' : '3D CITY & DRONE TWIN'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMapStageMode('2D_GIS')}
+            data-testid="stage-switch-2d"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] sm:text-[11px] font-extrabold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
+              mapStageMode === '2D_GIS'
+                ? 'bg-[#0D9488] text-white shadow-sm'
+                : 'text-[#94A3B8] hover:text-white'
+            }`}
+          >
+            <MapVectorIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>{lang === 'vi' ? 'BẢN ĐỒ 2D GIS' : '2D VECTOR GIS'}</span>
+          </button>
+        </div>
+
+        <div className="hidden md:flex items-center gap-2 font-mono-tech text-[10px] font-semibold opacity-80 truncate">
+          <span className="px-1.5 py-0.5 rounded bg-[#0EA5E9]/15 border border-[#0EA5E9]/40 text-[#38BDF8] font-bold">
+            v4.0
+          </span>
+          <span className="truncate">
+            {mapStageMode === '3D_TWIN'
+              ? 'SAIGON 3D SKYLINE · CLICK ROAD FOR FLOOD/JAM · DRONE AIR-BYPASS'
+              : 'SOUTHERN CORRIDOR CVRP · CLICK-TO-ADD STOP · GEOFENCE ENGINE'}
+          </span>
+        </div>
+      </div>
+
+      {/* Main Dispatch Viewport (Lazy-Loaded 3D City Twin or 2D Vector GIS) */}
       <div className="flex-1 min-h-0 relative">
-        <CorridorVectorMap
-          state={simState}
-          displayVehicles={displayVehicles}
-          displayGeofenceLog={displayGeofenceLog}
-          t={t}
-          lang={lang}
-          nightMap={nightMap}
-          selectedVehicleId={selectedVehicleId}
-          showBaselineGhost={showBaselineGhost}
-          onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
-          onSelectVehicle={mobileSelectHook ?? handleSelectVehicle}
-          onAddCustomStop={handleAddCustomStop}
-          onChangeGeofenceRadius={handleChangeGeofenceRadius}
-          lastCustomStopDelta={visibleCustomDelta}
-          onDismissDelta={() =>
-            setDeltaDismissedId(simState.lastCustomStopDelta?.stopId ?? null)
+        <Suspense
+          fallback={
+            <div className="w-full h-full flex items-center justify-center bg-[#060E1D] text-[#38BDF8] font-mono-tech text-xs font-bold">
+              Initializing Saigon Digital Twin Engine...
+            </div>
           }
-        />
+        >
+          {mapStageMode === '3D_TWIN' ? (
+            <UrbanCityTwin3D
+              simState={simState}
+              lang={lang}
+              selectedVehicleId={selectedVehicleId}
+              onSelectVehicle={mobileSelectHook ?? handleSelectVehicle}
+              onAddCustomStop={handleAddCustomStop}
+            />
+          ) : (
+            <CorridorVectorMap
+              state={simState}
+              displayVehicles={displayVehicles}
+              displayGeofenceLog={displayGeofenceLog}
+              t={t}
+              lang={lang}
+              nightMap={nightMap}
+              selectedVehicleId={selectedVehicleId}
+              showBaselineGhost={showBaselineGhost}
+              onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
+              onSelectVehicle={mobileSelectHook ?? handleSelectVehicle}
+              onAddCustomStop={handleAddCustomStop}
+              onChangeGeofenceRadius={handleChangeGeofenceRadius}
+              lastCustomStopDelta={visibleCustomDelta}
+              onDismissDelta={() =>
+                setDeltaDismissedId(simState.lastCustomStopDelta?.stopId ?? null)
+              }
+            />
+          )}
+        </Suspense>
       </div>
       <ShiftPlaybackBar
         isScrubbing={isScrubbing}
@@ -402,7 +483,7 @@ export const App: React.FC = () => {
         liveCompletedStops={liveMetrics.completedStops}
         liveTotalStops={liveMetrics.totalStops}
         liveFuelBurnedLiters={liveMetrics.fuelBurnedLiters}
-        nightMap={nightMap}
+        nightMap={nightMap || mapStageMode === '3D_TWIN'}
         t={t}
         onScrubChange={handleScrubChange}
         onTogglePlaybackPlay={handleTogglePlaybackPlay}
