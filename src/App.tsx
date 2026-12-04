@@ -62,6 +62,7 @@ import type {
   LanguageCode,
 } from './engines/types';
 import { TRANSLATIONS } from './i18n/translations';
+import { isEditableKeyboardTarget } from './engines/wave9Smoothness';
 
 const A4PrintManifest = lazy(() => import('./components/A4PrintManifest'));
 const UrbanCityTwin3D = lazy(() => import('./components/UrbanCityTwin3D'));
@@ -128,6 +129,7 @@ export const App: React.FC = () => {
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [showBaselineGhost, setShowBaselineGhost] = useState(true);
   const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>('map');
   const [mapStageMode, setMapStageMode] = useState<MapStageMode>('3D_TWIN');
   const [playbackPct, setPlaybackPct] = useState<number | null>(null);
@@ -373,6 +375,68 @@ export const App: React.FC = () => {
     window.print();
   }, []);
 
+  // VIP Pro Studio Keyboard Shortcuts (1-4 tabs, 5/6 stage, Space play/pause, R reset camera, L EN/VI, ? legend, Escape)
+  useEffect(() => {
+    const RIGHT_TABS: readonly RightPanelTab[] = ['optimizer', 'manifest', 'thermal', 'carbon'];
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShortcutsOpen(false);
+        setPrintModalOpen(false);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableKeyboardTarget(e.target)) return;
+
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key >= '1' && e.key <= '4') {
+        const targetTab = RIGHT_TABS[Number(e.key) - 1];
+        if (targetTab) {
+          e.preventDefault();
+          setRightCollapsed(false);
+          setRightTab(targetTab);
+        }
+        return;
+      }
+
+      if (e.key === '5') {
+        e.preventDefault();
+        setMapStageMode('3D_TWIN');
+        return;
+      }
+      if (e.key === '6') {
+        e.preventDefault();
+        setMapStageMode('2D_GIS');
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'l') {
+        e.preventDefault();
+        setLang((prev) => (prev === 'en' ? 'vi' : 'en'));
+        return;
+      }
+      if (lower === 'r') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('fleetpulse:reset-camera'));
+        return;
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toUpperCase();
+        if (tag !== 'BUTTON' && tag !== 'A') {
+          e.preventDefault();
+          handleToggleRun();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleToggleRun]);
+
   const unackedCount = simState.alerts.filter((a) => !a.acknowledged).length;
   const visibleCustomDelta =
     simState.lastCustomStopDelta &&
@@ -512,6 +576,8 @@ export const App: React.FC = () => {
           onCycleSpeed={handleCycleSpeed}
           onExportCsv={handleExportCsv}
           onOpenPrintPreview={() => setPrintModalOpen(true)}
+          shortcutsOpen={shortcutsOpen}
+          onToggleShortcuts={() => setShortcutsOpen((prev) => !prev)}
         />
 
         {/* Desktop 3-Zone Control Room (lg+) vs Mobile Workspace (< lg) */}
@@ -725,6 +791,51 @@ export const App: React.FC = () => {
           </main>
         )}
       </div>
+
+      {/* Studio Keyboard Shortcuts Legend Popover (?) */}
+      {shortcutsOpen && (
+        <div
+          data-testid="shortcuts-legend-panel"
+          role="dialog"
+          aria-label={lang === 'vi' ? 'Bảng phím tắt Studio' : 'Studio Keyboard Shortcuts'}
+          className={`no-print fixed bottom-4 right-4 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-2xl ${
+            nightMap
+              ? 'bg-[#0B1528] border-[#1E3A5F] text-[#F8FAFC]'
+              : 'bg-[#FFFFFF] border-[#CBD5E1] text-[#0F172A]'
+          }`}
+        >
+          <div className="mb-2 flex items-center justify-between gap-2 border-b pb-2 border-current/10">
+            <span className="font-mono-tech text-[10.5px] font-bold uppercase tracking-wider text-[#0D9488]">
+              {lang === 'vi' ? 'Phím Tắt Điều Hành' : 'Dispatch Shortcuts'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(false)}
+              className="px-1.5 py-0.5 rounded border border-current/20 font-mono-tech text-[10px] font-bold cursor-pointer hover:border-[#0D9488]"
+              aria-label="Close shortcuts"
+            >
+              ESC
+            </button>
+          </div>
+          <div className="space-y-1.5 font-mono-tech text-[11px]">
+            {[
+              { k: '1-4', d: lang === 'vi' ? 'Chuyển tab CVRP / Vận đơn / Lạnh / EV' : 'Switch Optimizer / Manifest / Cold / EV' },
+              { k: '5 / 6', d: lang === 'vi' ? 'Chuyển 3D Đô thị / 2D GIS' : 'Switch 3D Twin / 2D Vector GIS' },
+              { k: 'Space', d: lang === 'vi' ? 'Chạy / Tạm dừng mô phỏng' : 'Play / Pause fleet simulation' },
+              { k: 'R', d: lang === 'vi' ? 'Đặt lại góc máy 3D / bản đồ' : 'Reset 3D camera / map view' },
+              { k: 'L', d: lang === 'vi' ? 'Đổi ngôn ngữ EN / VI' : 'Toggle EN / VI language' },
+              { k: '?', d: lang === 'vi' ? 'Hiện / Ẩn bảng phím tắt' : 'Toggle shortcuts legend' },
+            ].map((row) => (
+              <div key={row.k} className="flex items-center justify-between gap-2">
+                <span className="opacity-80">{row.d}</span>
+                <kbd className="rounded border border-current/20 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                  {row.k}
+                </kbd>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Lazy-Loaded Printable A4 Driver Dispatch Manifest + Screen Preview Modal */}
       {printModalOpen && (

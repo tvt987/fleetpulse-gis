@@ -132,6 +132,15 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<Point2D>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    const onReset = () => {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    };
+    window.addEventListener('fleetpulse:reset-camera', onReset);
+    return () => window.removeEventListener('fleetpulse:reset-camera', onReset);
+  }, []);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(
     null,
   );

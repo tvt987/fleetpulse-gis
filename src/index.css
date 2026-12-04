@@ -13,7 +13,19 @@
     margin: 0;
     padding: 0;
     font-family: var(--font-sans);
+    overscroll-behavior: contain;
   }
+
+  button,
+  a,
+  [role='tab'] {
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 
 .font-mono-tech {
@@ -72,6 +84,22 @@
 
 .fp-route-flow {
   animation: fp-dash-flow 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+
+  .fp-pulse-ring,
+  .fp-route-flow,
+  .animate-pulse,
+  .animate-spin {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 
 /* Dedicated A4 Print Dispatch Manifest Styling */

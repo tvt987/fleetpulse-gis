@@ -17,6 +17,12 @@ import {
 } from '../engines/urbanDroneTwinEngine';
 import type { CustomStopInput, FleetSimulationState, LanguageCode } from '../engines/types';
 import {
+  clampDevicePixelRatio,
+  clampFrameDeltaSeconds,
+  createFrameTelemetryMeter,
+  frameRateIndependentLerp,
+} from '../engines/wave9Smoothness';
+import {
   AlertTriangleIcon,
   CloudStormIcon,
   CrosshairIcon,
@@ -655,6 +661,7 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
   onAddCustomStop,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const fpsPillRef = useRef<HTMLSpanElement | null>(null);
   const [twinState, setTwinState] = useState<UrbanTwinState>(() =>
     createInitialUrbanTwin(),
   );
@@ -764,7 +771,7 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
 
     const width = Math.max(320, host.clientWidth || 900);
     const height = Math.max(240, host.clientHeight || 600);
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(clampDevicePixelRatio(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.24;
@@ -1532,11 +1539,19 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
     });
     resizeObserver.observe(host);
 
-    // 60fps Animation Loop
+    // 60fps / 120Hz Animation Loop with visibilitychange + IntersectionObserver GPU Zero-Waste Gating
     let rafId = 0;
     let simClock = 14.5; // Start offset so drones and trucks are mid-corridor immediately on frame 1!
     let lastTs = performance.now();
     let hudSyncAccum = 0;
+    let isVisibleInViewport = true;
+    let isLoopActive = false;
+    const motionQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reducedMotion = motionQuery ? motionQuery.matches : false;
+    const fpsMeter = createFrameTelemetryMeter(500);
 
     const desiredCamPos = new THREE.Vector3();
     const desiredLookAt = new THREE.Vector3();
@@ -1545,13 +1560,32 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
     camera.position.set(38, 56, 60);
     camera.lookAt(currentLookAt);
 
+    const stopLoop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      isLoopActive = false;
+      if (fpsPillRef.current) fpsPillRef.current.textContent = 'IDLE · 0 GPU';
+    };
+
     const animate = (now: number) => {
-      rafId = window.requestAnimationFrame(animate);
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      if (document.hidden || !isVisibleInViewport) {
+        stopLoop();
+        return;
+      }
+
+      const dt = clampFrameDeltaSeconds(now, lastTs, 0.05);
       lastTs = now;
+      const sample = fpsMeter.recordFrame(now);
+      if (sample && fpsPillRef.current) {
+        fpsPillRef.current.textContent = `${sample.fps} FPS · ${sample.frameTimeMs.toFixed(1)}ms`;
+      }
+
+      const motionScale = reducedMotion ? 0.25 : 1;
 
       if (runningRef.current) {
-        simClock += dt * (0.65 + speedMultRef.current * 0.25);
+        simClock += dt * motionScale * (0.65 + speedMultRef.current * 0.25);
       }
 
       const currTwin = twinStateRef.current;
@@ -1569,7 +1603,9 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
         bundle.root.position.set(sample.x, 0.14, sample.z);
         bundle.root.rotation.y = sample.headingRad;
 
-        const pulse = 1 + Math.sin(now * 0.008 + van.progressOffset * 10) * 0.18;
+        const pulse = reducedMotion
+          ? 1
+          : 1 + Math.sin(now * 0.008 + van.progressOffset * 10) * 0.18;
         bundle.underglow.scale.set(pulse, pulse, 1);
 
         vanPositions.set(van.vehicleId, {
@@ -1598,9 +1634,9 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
         bundle.root.rotation.y = heading;
         bundle.root.rotation.x = 0.15;
 
-        // Spin all 4 rotors rapidly
+        // Spin all 4 rotors rapidly (calmed cleanly under prefers-reduced-motion)
         for (let rIdx = 0; rIdx < bundle.rotors.length; rIdx++) {
-          bundle.rotors[rIdx].rotation.y += dt * (rIdx % 2 === 0 ? 36 : -36);
+          bundle.rotors[rIdx].rotation.y += dt * motionScale * (rIdx % 2 === 0 ? 36 : -36);
         }
 
         // Update vertical altitude drop-line to ground
@@ -1628,19 +1664,27 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
       // 3. Animate Pulsing Storm-Flood & Traffic Jam Hazard Domes
       for (let i = 0; i < layerStore.hazardBundles.length; i++) {
         const hb = layerStore.hazardBundles[i];
-        const phase = (now * 0.00085 + i * 0.33) % 1;
-        const scaleA = 0.45 + phase * 0.72;
-        hb.rippleA.scale.set(scaleA, scaleA, 1);
-        (hb.rippleA.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * 0.9;
+        if (reducedMotion) {
+          hb.rippleA.scale.set(0.85, 0.85, 1);
+          (hb.rippleA.material as THREE.MeshBasicMaterial).opacity = 0.45;
+          hb.rippleB.scale.set(0.6, 0.6, 1);
+          (hb.rippleB.material as THREE.MeshBasicMaterial).opacity = 0.3;
+          (hb.dome.material as THREE.MeshBasicMaterial).opacity = 0.24;
+        } else {
+          const phase = (now * 0.00085 + i * 0.33) % 1;
+          const scaleA = 0.45 + phase * 0.72;
+          hb.rippleA.scale.set(scaleA, scaleA, 1);
+          (hb.rippleA.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * 0.9;
 
-        const phaseB = (phase + 0.5) % 1;
-        const scaleB = 0.45 + phaseB * 0.72;
-        hb.rippleB.scale.set(scaleB, scaleB, 1);
-        (hb.rippleB.material as THREE.MeshBasicMaterial).opacity = (1 - phaseB) * 0.75;
+          const phaseB = (phase + 0.5) % 1;
+          const scaleB = 0.45 + phaseB * 0.72;
+          hb.rippleB.scale.set(scaleB, scaleB, 1);
+          (hb.rippleB.material as THREE.MeshBasicMaterial).opacity = (1 - phaseB) * 0.75;
 
-        const domePulse = 0.22 + Math.sin(now * 0.004 + i) * 0.07;
-        (hb.dome.material as THREE.MeshBasicMaterial).opacity = domePulse;
-        hb.apexBeacon.rotation.y += dt * 1.8;
+          const domePulse = 0.22 + Math.sin(now * 0.004 + i) * 0.07;
+          (hb.dome.material as THREE.MeshBasicMaterial).opacity = domePulse;
+          hb.apexBeacon.rotation.y += dt * 1.8;
+        }
       }
 
       // 4. Smooth Camera Controller (ISOMETRIC | DRONE FOLLOW | STREET CHASE)
@@ -1712,18 +1756,62 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
         desiredLookAt.copy(orb.target);
       }
 
-      const lerpAlpha = 1 - Math.exp(-dt * 5.8);
+      const lerpAlpha = frameRateIndependentLerp(5.8, dt);
       camera.position.lerp(desiredCamPos, lerpAlpha);
       currentLookAt.lerp(desiredLookAt, lerpAlpha);
       camera.lookAt(currentLookAt);
 
       renderer.render(scene, camera);
+      rafId = window.requestAnimationFrame(animate);
     };
 
-    rafId = window.requestAnimationFrame(animate);
+    const startLoop = () => {
+      if (isLoopActive || document.hidden || !isVisibleInViewport) return;
+      isLoopActive = true;
+      lastTs = performance.now();
+      fpsMeter.reset(lastTs);
+      rafId = window.requestAnimationFrame(animate);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    };
+
+    const handleReducedMotionChange = (e: MediaQueryListEvent) => {
+      reducedMotion = e.matches;
+    };
+
+    const intersectionObserver =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              if (!entry) return;
+              isVisibleInViewport = entry.isIntersecting;
+              if (isVisibleInViewport && !document.hidden) {
+                startLoop();
+              } else {
+                stopLoop();
+              }
+            },
+            { threshold: 0.05 },
+          )
+        : null;
+    intersectionObserver?.observe(host);
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    motionQuery?.addEventListener('change', handleReducedMotionChange);
+    startLoop();
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopLoop();
+      intersectionObserver?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      motionQuery?.removeEventListener('change', handleReducedMotionChange);
       resizeObserver.disconnect();
       domEl.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('pointermove', handlePointerMove);
@@ -1754,6 +1842,12 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
     orbitRef.current.distance = 84;
     setCameraMode('ISOMETRIC');
   }, []);
+
+  useEffect(() => {
+    const onReset = () => handleResetCamera();
+    window.addEventListener('fleetpulse:reset-camera', onReset);
+    return () => window.removeEventListener('fleetpulse:reset-camera', onReset);
+  }, [handleResetCamera]);
 
   const handleSelectTarget = useCallback(
     (kind: 'DRONE' | 'VAN', id: string) => {
@@ -1879,6 +1973,15 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
             <span className="hidden xl:inline text-[#334155]">|</span>
             <span className="hidden xl:inline font-mono-tech text-[10px] font-bold text-[#C084FC] whitespace-nowrap">
               SLA {kpis.slaOnTimeRatePct.toFixed(1)}%
+            </span>
+            <span className="text-[#334155]">|</span>
+            <span
+              data-testid="twin-fps-pill"
+              className="inline-flex items-center gap-1 font-mono-tech text-[10px] font-bold text-[#34D399] whitespace-nowrap"
+              title="Throttled 500ms WebGL frame telemetry (zero 60Hz React re-renders)"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] shrink-0" />
+              <span ref={fpsPillRef}>60 FPS · 16.7ms</span>
             </span>
           </div>
 

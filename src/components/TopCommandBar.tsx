@@ -30,6 +30,8 @@ interface TopCommandBarProps {
   onCycleSpeed: () => void;
   onExportCsv: () => void;
   onOpenPrintPreview: () => void;
+  shortcutsOpen: boolean;
+  onToggleShortcuts: () => void;
 }
 
 export const TopCommandBar: React.FC<TopCommandBarProps> = ({
@@ -44,6 +46,8 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   onCycleSpeed,
   onExportCsv,
   onOpenPrintPreview,
+  shortcutsOpen,
+  onToggleShortcuts,
 }) => {
   const activeSolution = getActiveSolution(state);
   const simClockMin = state.dispatchStartMin + state.simTimeSec / 60;
@@ -251,6 +255,23 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           ) : (
             <MoonIcon className="w-4 h-4 text-[#475569]" />
           )}
+        </button>
+
+        {/* Studio Shortcuts Legend Trigger (?) */}
+        <button
+          type="button"
+          onClick={onToggleShortcuts}
+          data-testid="toggle-shortcuts-btn"
+          aria-expanded={shortcutsOpen}
+          aria-label={lang === 'vi' ? 'Bảng phím tắt Studio' : 'Studio keyboard shortcuts'}
+          title={lang === 'vi' ? 'Phím tắt (?)' : 'Shortcuts (?)'}
+          className={`hidden sm:inline-flex items-center justify-center px-2 py-1.5 rounded-lg border font-mono-tech text-[11px] font-bold transition-colors cursor-pointer ${
+            shortcutsOpen
+              ? 'border-[#0D9488] bg-[#0D9488]/15 text-[#0D9488]'
+              : `${subtlePill} hover:border-[#0D9488]`
+          }`}
+        >
+          ?
         </button>
 
         {/* EN / VI Toggle */}
