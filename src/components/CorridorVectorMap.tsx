@@ -1076,7 +1076,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
       {/* Floating Top-Left Layer Controls */}
       <div
         data-interactive="true"
-        className={`absolute top-3 left-3 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border shadow-sm backdrop-blur-xs max-w-[calc(100%-64px)] ${palette.floatCard}`}
+        className={`absolute top-3 left-3 flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border shadow-sm max-w-[calc(100%-64px)] ${palette.floatCard}`}
       >
         <span className="hidden sm:inline-flex items-center gap-1 px-1.5 text-[10px] font-bold uppercase tracking-wider opacity-70">
           <LayersIcon className="w-3.5 h-3.5" />

@@ -62,7 +62,7 @@ const GeofenceEditorCard: React.FC<GeofenceEditorCardProps> = ({
       data-interactive="true"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`absolute top-16 right-14 z-30 w-[calc(100%-68px)] max-w-[304px] p-3 rounded-xl border shadow-xl backdrop-blur-sm ${cardSurface}`}
+      className={`absolute top-16 right-14 z-30 w-[calc(100%-68px)] max-w-[304px] p-3 rounded-xl border shadow-xl ${cardSurface}`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 mb-2">

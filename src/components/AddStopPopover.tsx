@@ -51,7 +51,7 @@ export const AddStopPopover: React.FC<AddStopPopoverProps> = ({
       data-interactive="true"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`absolute top-16 left-3 z-30 w-[calc(100%-24px)] max-w-[308px] p-3.5 rounded-xl border shadow-xl backdrop-blur-sm ${cardSurface}`}
+      className={`absolute top-16 left-3 z-30 w-[calc(100%-24px)] max-w-[308px] p-3.5 rounded-xl border shadow-xl ${cardSurface}`}
     >
       <div className="flex items-start justify-between gap-2 mb-2.5">
         <div>
