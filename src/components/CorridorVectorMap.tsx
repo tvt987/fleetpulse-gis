@@ -352,7 +352,7 @@ export const CorridorVectorMap: React.FC<CorridorVectorMapProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
+    if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
     handleZoomBy(e.deltaY < 0 ? 0.15 : -0.15);
   };
 

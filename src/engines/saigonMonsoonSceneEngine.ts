@@ -2038,6 +2038,7 @@ export class SaigonMonsoonSceneController {
   };
 
   private readonly handleWheel = (e: WheelEvent): void => {
+    if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
     e.preventDefault();
     this.distance = Math.max(32, Math.min(126, this.distance + (e.deltaY > 0 ? 4.5 : -4.5)));
   };
