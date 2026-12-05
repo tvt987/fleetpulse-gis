@@ -88,6 +88,52 @@ public static class ColdChainThermalSimulator
         new("DEPOT-BC-05", "BC-FROZEN-05", "Binh Chanh Frozen Logistics Hub", "Binh Chanh, HCMC", new(10.7285, 106.6125)),
     ];
 
+    /// <summary>
+    /// Closed-form Newton's Law of Cooling/Heating:
+    /// T(t) = T_amb + (T_0 - T_amb) * exp(-k * t)
+    /// </summary>
+    public static double ComputeNewtonCoolingTempC(
+        double initialTempC,
+        double ambientTempC,
+        double kPerMin,
+        double elapsedMin)
+    {
+        var safeK = Math.Max(0.0, kPerMin);
+        var safeT = Math.Max(0.0, elapsedMin);
+        return Math.Round(ambientTempC + (initialTempC - ambientTempC) * Math.Exp(-safeK * safeT), 4);
+    }
+
+    /// <summary>
+    /// Closed-form breach timestamp t_breach (minutes) for T(t) to reach breachTempC:
+    /// t_breach = -(1 / k) * ln((T_amb - T_breach) / (T_amb - T_0))
+    /// </summary>
+    public static double? ComputeNewtonBreachTimeMin(
+        double initialTempC,
+        double ambientTempC,
+        double breachTempC,
+        double kPerMin)
+    {
+        if (kPerMin <= 0.0) return null;
+        if (ambientTempC > initialTempC)
+        {
+            if (initialTempC >= breachTempC) return 0.0;
+            if (breachTempC >= ambientTempC) return null;
+        }
+        else if (ambientTempC < initialTempC)
+        {
+            if (initialTempC <= breachTempC) return 0.0;
+            if (breachTempC <= ambientTempC) return null;
+        }
+        else
+        {
+            return null;
+        }
+
+        var ratio = (ambientTempC - breachTempC) / (ambientTempC - initialTempC);
+        if (ratio <= 0.0 || ratio >= 1.0) return null;
+        return Math.Round(-Math.Log(ratio) / kPerMin, 4);
+    }
+
     public static double ComputeMeanKineticTemperatureC(IReadOnlyList<double> tempsC)
     {
         if (tempsC.Count == 0)

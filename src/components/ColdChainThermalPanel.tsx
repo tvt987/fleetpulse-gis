@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   THERMAL_CARGO_PROFILES,
+  computeNewtonBreachTimeMin,
   simulateColdChainThermalExcursion,
   type NearestColdDepotMatch,
   type SpoilageRiskLevel,
@@ -141,6 +142,16 @@ export const ColdChainThermalPanel: React.FC<ColdChainThermalPanelProps> = ({
   const chartH = height - padT - padB;
 
   const profile = sim.profile;
+  const newtonBreachMinus15Min = useMemo(
+    () =>
+      computeNewtonBreachTimeMin(
+        profile.setpointC,
+        ambientTempC,
+        profile.maxSafeC,
+        profile.closedInsulationKPerMin,
+      ),
+    [profile.setpointC, ambientTempC, profile.maxSafeC, profile.closedInsulationKPerMin],
+  );
   const allTemps = sim.points.map((p) => p.tempC);
   const rawMin = Math.min(profile.minSafeC - 3, ...allTemps);
   const rawMax = Math.max(profile.criticalBreachC + 6, ...allTemps);
@@ -244,15 +255,27 @@ export const ColdChainThermalPanel: React.FC<ColdChainThermalPanelProps> = ({
         {/* 3 Refrigerated Cargo Profiles */}
         <div className="grid grid-cols-3 gap-1 mt-2.5">
           {PROFILE_ORDER.map((id) => {
-            const p = THERMAL_CARGO_PROFILES[id];
             const active = profileId === id;
+            const compactLabel =
+              id === 'FROZEN_PHARMA_SEAFOOD'
+                ? isVi
+                  ? '-18°C Đông'
+                  : '-18°C Frozen'
+                : id === 'VACCINE_BIOLOGICS'
+                  ? isVi
+                    ? '2..8°C Vắcxin'
+                    : '2..8°C Vaccine'
+                  : isVi
+                    ? '+12°C Tươi'
+                    : '+12°C Fresh';
             return (
               <button
                 key={id}
                 type="button"
+                title={isVi ? THERMAL_CARGO_PROFILES[id].shortLabelVi : THERMAL_CARGO_PROFILES[id].shortLabelEn}
                 onClick={() => setProfileId(id)}
                 data-testid={`thermal-profile-${id}`}
-                className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer truncate ${
+                className={`py-1.5 px-1 rounded-lg text-[9.5px] font-bold border transition-colors cursor-pointer whitespace-nowrap text-center ${
                   active
                     ? 'bg-[#0284C7] border-[#0284C7] text-white'
                     : nightMap
@@ -260,7 +283,7 @@ export const ColdChainThermalPanel: React.FC<ColdChainThermalPanelProps> = ({
                       : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]'
                 }`}
               >
-                {isVi ? p.shortLabelVi : p.shortLabelEn}
+                {compactLabel}
               </button>
             );
           })}
@@ -328,8 +351,8 @@ export const ColdChainThermalPanel: React.FC<ColdChainThermalPanelProps> = ({
             {(
               [
                 ['NONE', isVi ? 'Ổn Định' : 'Normal'],
-                ['REEFER_FAULT', 'REEFER_FAULT'],
-                ['DOOR_AJAR', 'DOOR_AJAR'],
+                ['REEFER_FAULT', isVi ? 'Lỗi Lạnh' : 'Reefer Fault'],
+                ['DOOR_AJAR', isVi ? 'Hở Cửa' : 'Door Ajar'],
               ] as const
             ).map(([mode, label]) => {
               const active = faultMode === mode;
@@ -340,7 +363,7 @@ export const ColdChainThermalPanel: React.FC<ColdChainThermalPanelProps> = ({
                   type="button"
                   onClick={() => handleSelectFault(mode)}
                   data-testid={`fault-mode-${mode}`}
-                  className={`py-1.5 px-1.5 rounded-lg border font-mono-tech text-[10px] font-bold transition-all cursor-pointer truncate ${
+                  className={`py-1.5 px-1 rounded-lg border font-mono-tech text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap text-center ${
                     active
                       ? isDanger
                         ? 'bg-[#DC2626] border-[#B91C1C] text-white shadow-xs'
@@ -399,7 +422,9 @@ export const ColdChainThermalPanel: React.FC<ColdChainThermalPanelProps> = ({
           <div className={`font-mono-tech text-[9.5px] ${muted}`}>
             {sim.criticalBreachMinutes > 0
               ? `${sim.criticalBreachMinutes}m > ${profile.criticalBreachC}°C`
-              : `Peak ${sim.peakTempC.toFixed(1)}°C`}
+              : newtonBreachMinus15Min !== null
+                ? `Newton ${profile.maxSafeC}°C: ${newtonBreachMinus15Min.toFixed(1)}m`
+                : `Peak ${sim.peakTempC.toFixed(1)}°C`}
           </div>
         </div>
 

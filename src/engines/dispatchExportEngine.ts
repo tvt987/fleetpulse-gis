@@ -1,12 +1,17 @@
 import type {
   A4DispatchManifest,
   A4ManifestVehicleSheet,
+  GeofenceZone,
   LanguageCode,
   VehicleSpec,
   VehicleTelemetryState,
   VrpComparison,
   VrpSolution,
 } from './types';
+import {
+  urbanXZToLatLng,
+  type UrbanTwinState,
+} from './urbanDroneTwinEngine';
 
 export const UTF8_BOM = '\uFEFF';
 
@@ -209,6 +214,192 @@ export function generateDispatchJson(
   };
 
   return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Generates an RFC 7946 compliant GeoJSON FeatureCollection covering the depot,
+ * optimized/baseline vehicle LineStrings, delivery stop Points, Geofence Polygons,
+ * and optional 3D monsoon flood hazards & autonomous drone air-bypass corridors.
+ */
+export function generateDispatchGeoJson(
+  solution: VrpSolution,
+  specs: readonly VehicleSpec[],
+  telemetry: Readonly<Record<string, VehicleTelemetryState>>,
+  geofences: readonly GeofenceZone[] = [],
+  urbanTwin?: UrbanTwinState | null,
+): string {
+  const specMap = new Map(specs.map((s) => [s.id, s]));
+  const features: Array<{
+    type: 'Feature';
+    id: string;
+    geometry:
+      | { type: 'Point'; coordinates: [number, number] }
+      | { type: 'LineString'; coordinates: Array<[number, number] | [number, number, number]> }
+      | { type: 'Polygon'; coordinates: Array<Array<[number, number]>> };
+    properties: Record<string, string | number | boolean | null>;
+  }> = [];
+
+  // 1. Consolidation Cold-Hub Depot Point
+  features.push({
+    type: 'Feature',
+    id: solution.depot.id,
+    geometry: {
+      type: 'Point',
+      coordinates: [solution.depot.position.lng, solution.depot.position.lat],
+    },
+    properties: {
+      featureKind: 'DEPOT',
+      code: solution.depot.code,
+      name: solution.depot.name,
+      address: solution.depot.address,
+    },
+  });
+
+  // 2. Active Vehicle Route LineStrings + Stop Points
+  for (const route of solution.routes) {
+    const spec = specMap.get(route.vehicleId);
+    const live = telemetry[route.vehicleId];
+    if (route.polyline.length >= 2) {
+      features.push({
+        type: 'Feature',
+        id: `route-${route.vehicleId}`,
+        geometry: {
+          type: 'LineString',
+          coordinates: route.polyline.map((p) => [p.lng, p.lat]),
+        },
+        properties: {
+          featureKind: 'VEHICLE_ROUTE',
+          vehicleId: route.vehicleId,
+          plate: spec?.plate ?? route.vehicleId,
+          driver: spec?.driver ?? '',
+          coldChainClass: route.coldChainClass,
+          algorithmMode: solution.mode,
+          totalDistanceKm: route.totalDistanceKm,
+          totalWeightKg: route.totalWeightKg,
+          totalVolumeM3: route.totalVolumeM3,
+          co2Kg: route.co2Kg,
+          currentTempC: live?.currentTempC ?? spec?.targetTempC ?? 0,
+        },
+      });
+    }
+
+    for (let idx = 0; idx < route.stops.length; idx++) {
+      const stop = route.stops[idx];
+      const eta = route.etaEntries[idx];
+      features.push({
+        type: 'Feature',
+        id: stop.id,
+        geometry: {
+          type: 'Point',
+          coordinates: [stop.position.lng, stop.position.lat],
+        },
+        properties: {
+          featureKind: 'DELIVERY_STOP',
+          code: stop.code,
+          customerName: stop.customerName,
+          district: stop.district,
+          vehicleId: route.vehicleId,
+          sequence: idx + 1,
+          coldChainClass: stop.coldChainClass,
+          weightKg: stop.weightKg,
+          volumeM3: stop.volumeM3,
+          plannedArrivalMin: eta ? eta.arrivalMin : null,
+          onTime: eta ? eta.onTime : true,
+        },
+      });
+    }
+  }
+
+  // 3. Corridor Geofence Polygons (RFC 7946 closed linear rings)
+  for (const gf of geofences) {
+    let ring: Array<[number, number]> = [];
+    if (gf.geometry.type === 'POLYGON') {
+      ring = gf.geometry.vertices.map((v) => [v.lng, v.lat]);
+    } else {
+      const { center, radiusKm } = gf.geometry;
+      const latDeg = radiusKm / 111.32;
+      const lngDeg = radiusKm / (111.32 * Math.cos((center.lat * Math.PI) / 180));
+      for (let i = 0; i < 24; i++) {
+        const theta = (i / 24) * Math.PI * 2;
+        ring.push([
+          Number((center.lng + Math.cos(theta) * lngDeg).toFixed(5)),
+          Number((center.lat + Math.sin(theta) * latDeg).toFixed(5)),
+        ]);
+      }
+    }
+    if (ring.length >= 3) {
+      ring.push([ring[0][0], ring[0][1]]);
+      features.push({
+        type: 'Feature',
+        id: gf.id,
+        geometry: { type: 'Polygon', coordinates: [ring] },
+        properties: {
+          featureKind: 'GEOFENCE',
+          code: gf.code,
+          name: gf.name,
+          kind: gf.kind,
+        },
+      });
+    }
+  }
+
+  // 4. Optional 3D Urban Flood Hazards & Autonomous Drone Air-Bypass Corridors
+  if (urbanTwin) {
+    for (const hz of urbanTwin.hazards) {
+      const center = urbanXZToLatLng({ x: hz.x, z: hz.z });
+      features.push({
+        type: 'Feature',
+        id: hz.id,
+        geometry: { type: 'Point', coordinates: [center.lng, center.lat] },
+        properties: {
+          featureKind: 'URBAN_HAZARD',
+          hazardKind: hz.kind,
+          label: hz.label,
+          radiusM: hz.radiusM,
+          district: hz.district,
+        },
+      });
+    }
+    for (const drone of urbanTwin.drones) {
+      if (drone.sampledArc3D.length >= 2) {
+        features.push({
+          type: 'Feature',
+          id: `drone-corridor-${drone.droneId}`,
+          geometry: {
+            type: 'LineString',
+            coordinates: drone.sampledArc3D.map((pt) => {
+              const ll = urbanXZToLatLng({ x: pt.x, z: pt.z });
+              return [ll.lng, ll.lat, pt.altitudeM];
+            }),
+          },
+          properties: {
+            featureKind: 'DRONE_CORRIDOR',
+            droneId: drone.droneId,
+            callsign: drone.callsign,
+            status: drone.status,
+            peakAltitudeM: drone.peakAltitudeM,
+            slaMinutesSaved: drone.slaMinutesSaved,
+          },
+        });
+      }
+    }
+  }
+
+  return JSON.stringify(
+    {
+      type: 'FeatureCollection',
+      name: 'FleetPulse GIS Corridor Dispatch Manifest',
+      metadata: {
+        rfc: 'RFC 7946',
+        algorithmMode: solution.mode,
+        totalDistanceKm: solution.totalDistanceKm,
+        totalStopsServed: solution.totalStopsServed,
+      },
+      features,
+    },
+    null,
+    2,
+  );
 }
 
 /**

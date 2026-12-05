@@ -365,3 +365,46 @@ public sealed record FleetElectrificationRoiResponse(
     long FiveYearNetTcoSavingsVnd,
     long FiveYearNetTcoSavingsUsd,
     IReadOnlyList<MonthlyTcoPoint> MonthlySeries);
+
+public enum UrbanHazardKind
+{
+    FloodZone,
+    TrafficJam,
+}
+
+public sealed record UrbanRoadNode(
+    string Id,
+    double X,
+    double Z,
+    string RoadDistrict,
+    bool IsHub = false,
+    bool IsVertiport = false);
+
+public sealed record UrbanRoadEdge(
+    string Id,
+    string From,
+    string To,
+    double DistanceKm,
+    string RoadClass,
+    double BaseSpeedKmh,
+    string Name);
+
+public sealed record UrbanHazardZone(
+    string Id,
+    UrbanHazardKind Kind,
+    double X,
+    double Z,
+    double RadiusUnits,
+    double PenaltyFactor);
+
+public sealed record UrbanRerouteRequest(
+    string StartNodeId,
+    string GoalNodeId,
+    IReadOnlyList<UrbanHazardZone> Hazards);
+
+public sealed record UrbanRerouteResponse(
+    IReadOnlyList<string> NodeIds,
+    double DistanceKm,
+    double EffectiveCostKm,
+    int FloodedEdgesTraversed,
+    IReadOnlyList<string> AffectedHazardIds);

@@ -247,6 +247,50 @@ function formatShiftMinute(shiftStartMin: number, offsetMin: number): string {
 }
 
 /**
+ * Closed-form Newton's Law of Cooling/Heating:
+ *   T(t) = T_amb + (T_0 - T_amb) * exp(-k * t)
+ * Verified across TS and .NET 10 in tests/golden_vectors.json.
+ */
+export function computeNewtonCoolingTempC(
+  initialTempC: number,
+  ambientTempC: number,
+  kPerMin: number,
+  elapsedMin: number,
+): number {
+  const safeK = Math.max(0, kPerMin);
+  const safeT = Math.max(0, elapsedMin);
+  return Number(
+    (ambientTempC + (initialTempC - ambientTempC) * Math.exp(-safeK * safeT)).toFixed(4),
+  );
+}
+
+/**
+ * Exact closed-form breach timestamp t_breach (minutes) for T(t) to reach breachTempC:
+ *   t_breach = -(1 / k) * ln((T_amb - T_breach) / (T_amb - T_0))
+ * Returns 0 if already breached, or null if threshold cannot be reached.
+ */
+export function computeNewtonBreachTimeMin(
+  initialTempC: number,
+  ambientTempC: number,
+  breachTempC: number,
+  kPerMin: number,
+): number | null {
+  if (kPerMin <= 0) return null;
+  if (ambientTempC > initialTempC) {
+    if (initialTempC >= breachTempC) return 0;
+    if (breachTempC >= ambientTempC) return null;
+  } else if (ambientTempC < initialTempC) {
+    if (initialTempC <= breachTempC) return 0;
+    if (breachTempC <= ambientTempC) return null;
+  } else {
+    return null;
+  }
+  const ratio = (ambientTempC - breachTempC) / (ambientTempC - initialTempC);
+  if (ratio <= 0 || ratio >= 1) return null;
+  return Number((-Math.log(ratio) / kPerMin).toFixed(4));
+}
+
+/**
  * Computes exact USP <1079> / ICH Q1A Mean Kinetic Temperature (°C) using the
  * Arrhenius non-linear weighting equation with ΔH / R = 10,000 K.
  */

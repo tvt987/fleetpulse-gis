@@ -1,33 +1,37 @@
 import React from 'react';
 import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
+import { getActiveSolution } from '../engines/fleetTelemetryEngine';
+import type { FleetApiMode } from '../engines/apiClient';
 import type {
   ActiveRouteView,
   FleetSimulationState,
   LanguageCode,
 } from '../engines/types';
-import { getActiveSolution } from '../engines/fleetTelemetryEngine';
 import type { Translations } from '../i18n/translations';
 import {
   BrandRouteIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   DownloadIcon,
-  MoonIcon,
+  FileCodeIcon,
   PauseIcon,
   PlayIcon,
   PrinterIcon,
   RouteOptimizeIcon,
-  SunIcon,
 } from './Icons';
 
 interface TopCommandBarProps {
   state: FleetSimulationState;
+  apiMode: FleetApiMode;
   t: Translations;
   lang: LanguageCode;
-  nightMap: boolean;
+  rightCollapsed: boolean;
+  onToggleRightDrawer: () => void;
   onToggleLang: () => void;
-  onToggleNightMap: () => void;
   onOptimizeRoutes: () => void;
   onToggleRun: () => void;
   onCycleSpeed: () => void;
+  onExportGeoJson: () => void;
   onExportCsv: () => void;
   onOpenPrintPreview: () => void;
   shortcutsOpen: boolean;
@@ -36,14 +40,16 @@ interface TopCommandBarProps {
 
 export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   state,
+  apiMode,
   t,
   lang,
-  nightMap,
+  rightCollapsed,
+  onToggleRightDrawer,
   onToggleLang,
-  onToggleNightMap,
   onOptimizeRoutes,
   onToggleRun,
   onCycleSpeed,
+  onExportGeoJson,
   onExportCsv,
   onOpenPrintPreview,
   shortcutsOpen,
@@ -59,126 +65,106 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   ).length;
   const isOptimized: boolean = (state.activeRouteView as ActiveRouteView) === 'OPTIMIZED';
 
-  const headerBg = nightMap
-    ? 'bg-[#0F172A] border-[#1E293B] text-[#F8FAFC]'
-    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A]';
-  const subtlePill = nightMap
-    ? 'bg-[#1E293B] border-[#334155] text-[#CBD5E1]'
-    : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155]';
-  const mutedText = nightMap ? 'text-[#94A3B8]' : 'text-[#64748B]';
-
   return (
     <header
-      className={`no-print h-14 shrink-0 border-b px-3 lg:px-4 flex items-center justify-between gap-2 z-30 transition-colors ${headerBg}`}
+      data-testid="top-command-bar"
+      className="no-print h-[50px] shrink-0 border-b border-[#1E3A5F] bg-[#071122] text-[#F8FAFC] px-2.5 lg:px-3.5 flex items-center justify-between gap-2 z-30"
     >
-      {/* Left Brand + Live Clock */}
-      <div className="flex items-center gap-2.5 shrink-0">
-        <BrandRouteIcon className="w-8 h-8 shrink-0" />
+      {/* Left Brand + API Parity Pill + Mission Clock */}
+      <div className="flex items-center gap-2 min-w-0 shrink-0">
+        <BrandRouteIcon className="w-7 h-7 shrink-0" />
         <div className="leading-tight shrink-0">
-          <div className="flex items-center gap-2">
-            <h1 className="text-sm sm:text-[15px] font-extrabold tracking-tight whitespace-nowrap">
+          <div className="flex items-center gap-1.5">
+            <h1 className="text-[13.5px] sm:text-sm font-extrabold tracking-tight whitespace-nowrap text-[#F8FAFC]">
               {t.brandTitle}
             </h1>
             <span
-              className={`hidden md:inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap ${
-                state.running
-                  ? 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E]'
-                  : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+              data-testid="api-mode-badge"
+              className={`hidden md:inline-flex items-center gap-1 text-[9.5px] font-mono-tech font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                apiMode === 'live'
+                  ? 'bg-[#064E3B] border-[#10B981]/60 text-[#6EE7B7]'
+                  : 'bg-[#0F2942] border-[#38BDF8]/45 text-[#7DD3FC]'
               }`}
-              data-testid="sim-status-pill"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  state.running ? 'bg-[#0D9488] animate-pulse' : 'bg-[#D97706]'
+                  apiMode === 'live' ? 'bg-[#34D399]' : 'bg-[#38BDF8]'
                 }`}
               />
-              {state.running ? t.simLive : t.simPaused}
+              {apiMode === 'live' ? 'LIVE API' : 'DETERMINISTIC TWIN'}
             </span>
           </div>
-          <p className={`text-[10.5px] whitespace-nowrap hidden sm:block ${mutedText}`}>
+          <p className="text-[10px] text-[#94A3B8] whitespace-nowrap hidden sm:block">
             {t.corridorTag}
           </p>
         </div>
 
-        {/* Live Telemetry Clock */}
         <div
-          className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-mono-tech font-semibold whitespace-nowrap ${subtlePill}`}
+          className="hidden sm:flex items-center px-2 py-0.5 rounded border border-[#1E3A5F] bg-[#0B1B33] text-[11px] font-mono-tech font-bold text-[#E2E8F0] whitespace-nowrap"
           data-testid="sim-clock"
         >
-          <span>
-            {simClockStr}:{simSecRem}
-          </span>
+          {simClockStr}:{simSecRem}
         </div>
       </div>
 
-      {/* Center Live KPI Strip (Desktop) */}
+      {/* Center Compact Mission Telemetry KPIs (Desktop xl+) */}
       <div className="hidden xl:flex items-center gap-1.5 min-w-0">
-        <div className={`px-2 py-1 rounded-lg border flex items-center gap-1.5 whitespace-nowrap ${subtlePill}`}>
-          <span className={`text-[10px] uppercase tracking-wide font-semibold ${mutedText}`}>
+        <div className="px-2 py-1 rounded-md border border-[#1E3A5F] bg-[#0B1B33] flex items-center gap-1.5 whitespace-nowrap">
+          <span className="text-[9.5px] uppercase tracking-wider font-semibold text-[#94A3B8]">
             {t.activeFleet}
           </span>
-          <span className="font-mono-tech text-xs font-bold text-[#1D4ED8]">
+          <span className="font-mono-tech text-[11.5px] font-extrabold text-[#38BDF8]">
             {activeSolution.activeVehicleCount}/{state.vehicleSpecs.length}
           </span>
         </div>
 
         <div
-          className={`px-2 py-1 rounded-lg border flex items-center gap-1.5 whitespace-nowrap ${subtlePill}`}
+          className="px-2 py-1 rounded-md border border-[#1E3A5F] bg-[#0B1B33] flex items-center gap-1.5 whitespace-nowrap"
           data-testid="topbar-distance-kpi"
         >
-          <span className={`text-[10px] uppercase tracking-wide font-semibold ${mutedText}`}>
+          <span className="text-[9.5px] uppercase tracking-wider font-semibold text-[#94A3B8]">
             {t.totalDistance}
           </span>
-          <span className="font-mono-tech text-xs font-bold">
+          <span className="font-mono-tech text-[11.5px] font-extrabold text-[#F8FAFC]">
             {activeSolution.totalDistanceKm.toFixed(1)} km
           </span>
           {isOptimized && state.comparison.distanceSavedPct > 0 && (
-            <span className="font-mono-tech text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0D9488] text-white">
+            <span className="font-mono-tech text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-[#0D9488] text-white">
               -{state.comparison.distanceSavedPct.toFixed(1)}%
             </span>
           )}
         </div>
 
         <div
-          className={`px-2 py-1 rounded-lg border flex items-center gap-1.5 whitespace-nowrap ${
+          className={`px-2 py-1 rounded-md border flex items-center gap-1.5 whitespace-nowrap ${
             breachCount > 0
-              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
-              : subtlePill
+              ? 'bg-[#450A0A] border-[#EF4444]/70 text-[#FECACA]'
+              : 'border-[#1E3A5F] bg-[#0B1B33]'
           }`}
           data-testid="topbar-coldchain-kpi"
         >
-          <span className="text-[10px] uppercase tracking-wide font-semibold opacity-80">
+          <span className="text-[9.5px] uppercase tracking-wider font-semibold text-[#94A3B8]">
             {t.coldChainHealth}
           </span>
           <span
-            className={`font-mono-tech text-xs font-bold ${
-              breachCount > 0 ? 'text-[#DC2626]' : 'text-[#0D9488]'
+            className={`font-mono-tech text-[11.5px] font-extrabold ${
+              breachCount > 0 ? 'text-[#F87171]' : 'text-[#34D399]'
             }`}
           >
             {breachCount > 0 ? t.breachCount(breachCount) : t.nominal}
           </span>
         </div>
-
-        <div className={`hidden 2xl:flex px-2 py-1 rounded-lg border items-center gap-1.5 whitespace-nowrap ${subtlePill}`}>
-          <span className={`text-[10px] uppercase tracking-wide font-semibold ${mutedText}`}>
-            {t.co2Avoided}
-          </span>
-          <span className="font-mono-tech text-xs font-bold text-[#0D9488]">
-            {isOptimized ? `${state.comparison.co2SavedKg.toFixed(1)} kg` : '0.0 kg'}
-          </span>
-        </div>
       </div>
 
       {/* Right Control Actions */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {/* Primary CTA: Optimize Fleet Routes */}
+      <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
           onClick={onOptimizeRoutes}
           data-testid="optimize-routes-btn"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs ${
+          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
             isOptimized
-              ? 'bg-[#0F766E] hover:bg-[#115E59] text-white ring-2 ring-[#0D9488]/30'
+              ? 'bg-[#0F766E] hover:bg-[#115E59] text-white ring-1 ring-[#2DD4BF]/50'
               : 'bg-[#0D9488] hover:bg-[#0F766E] text-white'
           }`}
         >
@@ -186,48 +172,56 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           <span className="hidden sm:inline">
             {isOptimized ? t.optimizedActive : t.optimizeRoutes}
           </span>
-          <span className="sm:hidden">{isOptimized ? 'CVRP' : 'Optimize'}</span>
+          <span className="sm:hidden">CVRP</span>
         </button>
 
-        {/* Sim Play / Pause + Speed */}
-        <div className={`inline-flex items-center rounded-lg border overflow-hidden ${subtlePill}`}>
+        {/* Sim Play/Pause + Speed */}
+        <div className="inline-flex items-center rounded-md border border-[#1E3A5F] bg-[#0B1B33] overflow-hidden">
           <button
             type="button"
             onClick={onToggleRun}
             data-testid="toggle-sim-btn"
             aria-label={state.running ? t.pauseSim : t.playSim}
             title={state.running ? t.pauseSim : t.playSim}
-            className="px-2 py-1.5 hover:bg-black/5 transition-colors cursor-pointer"
+            className="px-2 py-1.5 hover:bg-[#162C4E] transition-colors cursor-pointer"
           >
             {state.running ? (
-              <PauseIcon className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <PauseIcon className="w-3.5 h-3.5 text-[#38BDF8]" />
             ) : (
-              <PlayIcon className="w-3.5 h-3.5 text-[#0D9488]" />
+              <PlayIcon className="w-3.5 h-3.5 text-[#34D399]" />
             )}
           </button>
           <button
             type="button"
             onClick={onCycleSpeed}
             data-testid="cycle-speed-btn"
-            className={`px-2 py-1.5 border-l font-mono-tech text-[11px] font-bold hover:bg-black/5 transition-colors cursor-pointer ${
-              nightMap ? 'border-[#334155]' : 'border-[#E2E8F0]'
-            }`}
+            className="px-1.5 py-1.5 border-l border-[#1E3A5F] font-mono-tech text-[10.5px] font-bold text-[#E2E8F0] hover:bg-[#162C4E] cursor-pointer"
             title="Simulation speed"
           >
             {state.speedMultiplier}x
           </button>
         </div>
 
-        {/* Export Buttons (Desktop/Tablet) */}
+        <button
+          type="button"
+          onClick={onExportGeoJson}
+          data-testid="topbar-export-geojson-btn"
+          title="RFC 7946 GeoJSON"
+          className="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#38BDF8] text-[10.5px] font-bold text-[#E2E8F0] cursor-pointer whitespace-nowrap"
+        >
+          <FileCodeIcon className="w-3.5 h-3.5 text-[#38BDF8]" />
+          <span>GeoJSON</span>
+        </button>
+
         <button
           type="button"
           onClick={onExportCsv}
           data-testid="topbar-export-csv-btn"
           title={t.exportCsv}
-          className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer hover:border-[#0D9488] ${subtlePill}`}
+          className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#0D9488] text-[10.5px] font-bold text-[#E2E8F0] cursor-pointer whitespace-nowrap"
         >
-          <DownloadIcon className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">{t.exportCsv}</span>
+          <DownloadIcon className="w-3.5 h-3.5 text-[#34D399]" />
+          <span className="hidden xl:inline">{t.exportCsv}</span>
         </button>
 
         <button
@@ -235,54 +229,50 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           onClick={onOpenPrintPreview}
           data-testid="topbar-print-a4-btn"
           title={t.printManifest}
-          className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer hover:border-[#1D4ED8] ${subtlePill}`}
+          className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#38BDF8] text-[10.5px] font-bold text-[#E2E8F0] cursor-pointer whitespace-nowrap"
         >
-          <PrinterIcon className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">{t.printManifest}</span>
+          <PrinterIcon className="w-3.5 h-3.5 text-[#93C5FD]" />
+          <span className="hidden xl:inline">A4</span>
         </button>
 
-        {/* Night Map Toggle */}
-        <button
-          type="button"
-          onClick={onToggleNightMap}
-          data-testid="toggle-night-map-btn"
-          aria-label={nightMap ? t.daylightMap : t.nightMap}
-          title={nightMap ? t.daylightMap : t.nightMap}
-          className={`p-1.5 rounded-lg border transition-colors cursor-pointer hover:border-[#1D4ED8] ${subtlePill}`}
-        >
-          {nightMap ? (
-            <SunIcon className="w-4 h-4 text-[#FBBF24]" />
-          ) : (
-            <MoonIcon className="w-4 h-4 text-[#475569]" />
-          )}
-        </button>
-
-        {/* Studio Shortcuts Legend Trigger (?) */}
         <button
           type="button"
           onClick={onToggleShortcuts}
           data-testid="toggle-shortcuts-btn"
           aria-expanded={shortcutsOpen}
-          aria-label={lang === 'vi' ? 'Bảng phím tắt Studio' : 'Studio keyboard shortcuts'}
-          title={lang === 'vi' ? 'Phím tắt (?)' : 'Shortcuts (?)'}
-          className={`hidden sm:inline-flex items-center justify-center px-2 py-1.5 rounded-lg border font-mono-tech text-[11px] font-bold transition-colors cursor-pointer ${
+          aria-label="Studio keyboard shortcuts"
+          className={`hidden sm:inline-flex items-center justify-center px-2 py-1.5 rounded-md border font-mono-tech text-[10.5px] font-bold cursor-pointer ${
             shortcutsOpen
-              ? 'border-[#0D9488] bg-[#0D9488]/15 text-[#0D9488]'
-              : `${subtlePill} hover:border-[#0D9488]`
+              ? 'border-[#0D9488] bg-[#0D9488]/25 text-[#5EEAD4]'
+              : 'border-[#1E3A5F] bg-[#0B1B33] text-[#CBD5E1] hover:border-[#38BDF8]'
           }`}
         >
           ?
         </button>
 
-        {/* EN / VI Toggle */}
         <button
           type="button"
           onClick={onToggleLang}
           data-testid="toggle-lang-btn"
-          className={`px-2 py-1.5 rounded-lg border font-mono-tech text-[11px] font-bold transition-colors cursor-pointer hover:border-[#0D9488] ${subtlePill}`}
+          className="px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#0D9488] font-mono-tech text-[10.5px] font-bold text-[#F8FAFC] cursor-pointer"
           aria-label="Toggle language EN/VI"
         >
           {lang.toUpperCase()}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleRightDrawer}
+          data-testid="toggle-drawer-btn"
+          aria-label={rightCollapsed ? t.expandPanel : t.collapsePanel}
+          title={rightCollapsed ? t.expandPanel : t.collapsePanel}
+          className="hidden lg:inline-flex items-center justify-center p-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#38BDF8] text-[#E2E8F0] cursor-pointer"
+        >
+          {rightCollapsed ? (
+            <ChevronLeftIcon className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRightIcon className="w-3.5 h-3.5" />
+          )}
         </button>
       </div>
     </header>

@@ -6,20 +6,14 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { FleetRosterPanel } from './components/FleetRosterPanel';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  Cube3DIcon,
   LayersIcon,
-  MapVectorIcon,
   RouteOptimizeIcon,
   TruckIcon,
 } from './components/Icons';
-import {
-  RightControlPanel,
-  type RightPanelTab,
-} from './components/RightControlPanel';
+import type { RightPanelTab } from './components/RightControlPanel';
 import { ShiftPlaybackBar } from './components/ShiftPlaybackBar';
 import { TopCommandBar } from './components/TopCommandBar';
 import {
@@ -30,9 +24,11 @@ import {
   SONG_THAN_DEPOT,
   URGENT_RUSH_ORDER,
 } from './data/corridorData';
+import { resolveFleetApiMode, type FleetApiMode } from './engines/apiClient';
 import {
   buildA4ManifestData,
   generateDispatchCsv,
+  generateDispatchGeoJson,
   generateDispatchJson,
 } from './engines/dispatchExportEngine';
 import {
@@ -55,6 +51,10 @@ import {
   computeShiftPlaybackSnapshot,
   shiftMinuteToProgressPct,
 } from './engines/shiftPlaybackEngine';
+import {
+  createInitialUrbanTwin,
+  type UrbanTwinState,
+} from './engines/urbanDroneTwinEngine';
 import type {
   ActiveRouteView,
   CustomStopInput,
@@ -66,14 +66,9 @@ import { isEditableKeyboardTarget } from './engines/wave9Smoothness';
 
 const A4PrintManifest = lazy(() => import('./components/A4PrintManifest'));
 const UrbanCityTwin3D = lazy(() => import('./components/UrbanCityTwin3D'));
-const CorridorVectorMap = lazy(() =>
-  import('./components/CorridorVectorMap').then((mod) => ({
-    default: mod.CorridorVectorMap,
-  })),
-);
+const RightControlPanel = lazy(() => import('./components/RightControlPanel'));
 
 type MobileView = 'map' | 'fleet' | 'optimizer';
-type MapStageMode = '3D_TWIN' | '2D_GIS';
 
 function useIsDesktop(): boolean {
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
@@ -101,7 +96,7 @@ function buildFreshSimulation(): FleetSimulationState {
     geofences: CORRIDOR_GEOFENCES,
     incidents: INITIAL_TRAFFIC_INCIDENTS,
     dispatchStartMin: 480,
-    initialRouteView: 'BASELINE',
+    initialRouteView: 'OPTIMIZED',
   });
 }
 
@@ -121,22 +116,24 @@ export const App: React.FC = () => {
   const [simState, setSimState] = useState<FleetSimulationState>(() =>
     buildFreshSimulation(),
   );
+  const [twinState, setTwinState] = useState<UrbanTwinState>(() =>
+    createInitialUrbanTwin(),
+  );
   const [lang, setLang] = useState<LanguageCode>('en');
-  const [nightMap, setNightMap] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<RightPanelTab>('optimizer');
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [showBaselineGhost, setShowBaselineGhost] = useState(true);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>('map');
-  const [mapStageMode, setMapStageMode] = useState<MapStageMode>('3D_TWIN');
   const [playbackPct, setPlaybackPct] = useState<number | null>(null);
   const [playbackPlaying, setPlaybackPlaying] = useState(false);
   const [deltaDismissedId, setDeltaDismissedId] = useState<string | null>(null);
+  const [labFaultActive, setLabFaultActive] = useState(false);
   const isDesktop = useIsDesktop();
 
+  const apiMode: FleetApiMode = useMemo(() => resolveFleetApiMode(), []);
   const t = TRANSLATIONS[lang];
   const isScrubbing = playbackPct !== null;
 
@@ -145,9 +142,9 @@ export const App: React.FC = () => {
     if (!simState.running || isScrubbing) return;
     const timer = window.setInterval(() => {
       setSimState((prev) =>
-        stepFleetSimulation(prev, 18 * prev.speedMultiplier),
+        stepFleetSimulation(prev, 32 * prev.speedMultiplier),
       );
-    }, 450);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [simState.running, isScrubbing]);
 
@@ -200,6 +197,15 @@ export const App: React.FC = () => {
     };
   }, [simState]);
 
+  const reeferFaultActive = useMemo(
+    () =>
+      labFaultActive ||
+      Object.values(displayVehicles).some(
+        (v) => v.compressorFault || v.thermalStatus === 'BREACH',
+      ),
+    [labFaultActive, displayVehicles],
+  );
+
   const handleSelectVehicle = useCallback((vehicleId: string) => {
     setSelectedVehicleId(vehicleId);
     setRightCollapsed(false);
@@ -236,6 +242,16 @@ export const App: React.FC = () => {
   const handleInjectFault = useCallback(() => {
     setSimState((prev) => injectReeferCompressorFault(prev, 'VEH-F01'));
     setSelectedVehicleId('VEH-F01');
+    setLabFaultActive(true);
+  }, []);
+
+  const handleSyncFleetFault = useCallback((faultActive: boolean) => {
+    setLabFaultActive(faultActive);
+    if (faultActive) {
+      setSimState((prev) => injectReeferCompressorFault(prev, 'VEH-F01'));
+    } else {
+      setSimState((prev) => repairReeferCompressor(prev, 'VEH-F01'));
+    }
   }, []);
 
   const handleInjectRushOrder = useCallback(() => {
@@ -244,10 +260,12 @@ export const App: React.FC = () => {
 
   const handleResetShift = useCallback(() => {
     setSimState(buildFreshSimulation());
+    setTwinState(createInitialUrbanTwin());
     setSelectedVehicleId(null);
     setPlaybackPct(null);
     setPlaybackPlaying(false);
     setDeltaDismissedId(null);
+    setLabFaultActive(false);
     setRightTab('optimizer');
   }, []);
 
@@ -257,6 +275,7 @@ export const App: React.FC = () => {
 
   const handleRepairCompressor = useCallback((vehicleId: string) => {
     setSimState((prev) => repairReeferCompressor(prev, vehicleId));
+    setLabFaultActive(false);
   }, []);
 
   const handleEmergencyColdDepotReroute = useCallback(
@@ -330,6 +349,22 @@ export const App: React.FC = () => {
     setPlaybackPct(null);
   }, []);
 
+  const handleExportGeoJson = useCallback(() => {
+    const activeSol = getActiveSolution(simState);
+    const geoJson = generateDispatchGeoJson(
+      activeSol,
+      simState.vehicleSpecs,
+      displayVehicles,
+      simState.geofences,
+      twinState,
+    );
+    triggerBlobDownload(
+      geoJson,
+      'fleetpulse-saigon-dispatch.geojson',
+      'application/geo+json;charset=utf-8',
+    );
+  }, [simState, displayVehicles, twinState]);
+
   const handleExportCsv = useCallback(() => {
     const activeSol = getActiveSolution(simState);
     const csv = generateDispatchCsv(
@@ -375,7 +410,7 @@ export const App: React.FC = () => {
     window.print();
   }, []);
 
-  // VIP Pro Studio Keyboard Shortcuts (1-4 tabs, 5/6 stage, Space play/pause, R reset camera, L EN/VI, ? legend, Escape)
+  // Studio Keyboard Shortcuts (1-4 tabs, Space play/pause, R reset camera, L EN/VI, ? legend, Escape)
   useEffect(() => {
     const RIGHT_TABS: readonly RightPanelTab[] = ['optimizer', 'manifest', 'thermal', 'carbon'];
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -400,17 +435,6 @@ export const App: React.FC = () => {
           setRightCollapsed(false);
           setRightTab(targetTab);
         }
-        return;
-      }
-
-      if (e.key === '5') {
-        e.preventDefault();
-        setMapStageMode('3D_TWIN');
-        return;
-      }
-      if (e.key === '6') {
-        e.preventDefault();
-        setMapStageMode('2D_GIS');
         return;
       }
 
@@ -444,207 +468,136 @@ export const App: React.FC = () => {
       ? simState.lastCustomStopDelta
       : null;
 
-  const renderMapWorkspace = (mobileSelectHook?: (vid: string) => void) => (
-    <div className="flex flex-col h-full w-full min-h-0 overflow-hidden">
-      {/* Primary Stage Switcher Ribbon directly atop Main Dispatch Canvas */}
-      <div
-        data-testid="primary-stage-switcher"
-        className={`shrink-0 h-10 px-2.5 sm:px-3 border-b flex items-center justify-between gap-2 z-20 ${
-          mapStageMode === '3D_TWIN' || nightMap
-            ? 'bg-[#081224] border-[#1E3A5F] text-[#F8FAFC]'
-            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]'
-        }`}
-      >
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-[#040B16]/70 border border-[#1E3A5F]/80">
-          <button
-            type="button"
-            onClick={() => setMapStageMode('3D_TWIN')}
-            data-testid="stage-switch-3d"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] sm:text-[11px] font-extrabold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
-              mapStageMode === '3D_TWIN'
-                ? 'bg-[#0EA5E9] text-[#04101F] shadow-sm'
-                : 'text-[#94A3B8] hover:text-white'
-            }`}
-          >
-            <Cube3DIcon className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {lang === 'vi' ? '3D ĐÔ THỊ & DRONE' : '3D CITY & DRONE TWIN'}
-            </span>
-          </button>
+  const effectiveProgressPct = playbackPct ?? liveMetrics.progressPct;
 
-          <button
-            type="button"
-            onClick={() => setMapStageMode('2D_GIS')}
-            data-testid="stage-switch-2d"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] sm:text-[11px] font-extrabold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
-              mapStageMode === '2D_GIS'
-                ? 'bg-[#0D9488] text-white shadow-sm'
-                : 'text-[#94A3B8] hover:text-white'
-            }`}
-          >
-            <MapVectorIcon className="w-3.5 h-3.5 shrink-0" />
-            <span>{lang === 'vi' ? 'BẢN ĐỒ 2D GIS' : '2D VECTOR GIS'}</span>
-          </button>
+  const renderRightDrawer = (mobileNav?: boolean) => (
+    <Suspense
+      fallback={
+        <div className="w-full h-full bg-[#081326] flex items-center justify-center text-[11px] font-mono-tech text-[#7DD3FC]">
+          Loading Workbench...
         </div>
-
-        <div className="hidden md:flex items-center gap-2 font-mono-tech text-[10px] font-semibold opacity-80 truncate">
-          <span className="px-1.5 py-0.5 rounded bg-[#0EA5E9]/15 border border-[#0EA5E9]/40 text-[#38BDF8] font-bold">
-            v4.0
-          </span>
-          <span className="truncate">
-            {mapStageMode === '3D_TWIN'
-              ? 'SAIGON 3D SKYLINE · CLICK ROAD FOR FLOOD/JAM · DRONE AIR-BYPASS'
-              : 'SOUTHERN CORRIDOR CVRP · CLICK-TO-ADD STOP · GEOFENCE ENGINE'}
-          </span>
-        </div>
-      </div>
-
-      {/* Main Dispatch Viewport (Lazy-Loaded 3D City Twin or 2D Vector GIS) */}
-      <div className="flex-1 min-h-0 relative">
-        <Suspense
-          fallback={
-            <div className="w-full h-full flex items-center justify-center bg-[#060E1D] text-[#38BDF8] font-mono-tech text-xs font-bold">
-              Initializing Saigon Digital Twin Engine...
-            </div>
-          }
-        >
-          {mapStageMode === '3D_TWIN' ? (
-            <UrbanCityTwin3D
-              simState={simState}
-              lang={lang}
-              selectedVehicleId={selectedVehicleId}
-              onSelectVehicle={mobileSelectHook ?? handleSelectVehicle}
-              onAddCustomStop={handleAddCustomStop}
-            />
-          ) : (
-            <CorridorVectorMap
-              state={simState}
-              displayVehicles={displayVehicles}
-              displayGeofenceLog={displayGeofenceLog}
-              t={t}
-              lang={lang}
-              nightMap={nightMap}
-              selectedVehicleId={selectedVehicleId}
-              showBaselineGhost={showBaselineGhost}
-              onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
-              onSelectVehicle={mobileSelectHook ?? handleSelectVehicle}
-              onAddCustomStop={handleAddCustomStop}
-              onChangeGeofenceRadius={handleChangeGeofenceRadius}
-              lastCustomStopDelta={visibleCustomDelta}
-              onDismissDelta={() =>
-                setDeltaDismissedId(simState.lastCustomStopDelta?.stopId ?? null)
-              }
-            />
-          )}
-        </Suspense>
-      </div>
-      <ShiftPlaybackBar
-        isScrubbing={isScrubbing}
-        playbackPlaying={playbackPlaying}
-        progressPct={playbackPct ?? liveMetrics.progressPct}
-        snapshot={playbackSnapshot}
-        liveShiftMin={liveMetrics.shiftMin}
-        liveCompletedStops={liveMetrics.completedStops}
-        liveTotalStops={liveMetrics.totalStops}
-        liveFuelBurnedLiters={liveMetrics.fuelBurnedLiters}
-        nightMap={nightMap || mapStageMode === '3D_TWIN'}
+      }
+    >
+      <RightControlPanel
+        state={simState}
+        displayVehicles={displayVehicles}
+        displayGeofenceLog={displayGeofenceLog}
         t={t}
-        onScrubChange={handleScrubChange}
-        onTogglePlaybackPlay={handleTogglePlaybackPlay}
-        onReturnToLive={handleReturnToLive}
+        lang={lang}
+        nightMap={true}
+        activeTab={mobileNav && mobileView === 'fleet' ? 'manifest' : rightTab}
+        onChangeTab={(nextTab) => {
+          setRightTab(nextTab);
+          if (mobileNav) {
+            setMobileView(nextTab === 'manifest' ? 'fleet' : 'optimizer');
+          }
+        }}
+        selectedVehicleId={selectedVehicleId}
+        onSelectVehicle={handleSelectVehicle}
+        onOptimizeRoutes={handleOptimizeRoutes}
+        onSwitchRouteView={handleSwitchRouteView}
+        onReorderStop={handleReorderStop}
+        onRestoreOptimal={handleRestoreOptimal}
+        onToggleCongestion={handleToggleCongestion}
+        onInjectFault={handleInjectFault}
+        onInjectRushOrder={handleInjectRushOrder}
+        onResetShift={handleResetShift}
+        onAckAlert={handleAckAlert}
+        onRepairCompressor={handleRepairCompressor}
+        onSyncFleetFault={handleSyncFleetFault}
+        onEmergencyColdDepotReroute={handleEmergencyColdDepotReroute}
+        onExportGeoJson={handleExportGeoJson}
+        onExportCsv={handleExportCsv}
+        onExportJson={handleExportJson}
+        onOpenPrintPreview={() => setPrintModalOpen(true)}
       />
-    </div>
+    </Suspense>
   );
 
   return (
     <>
-      <div
-        className={`no-print h-screen w-full overflow-hidden flex flex-col ${
-          nightMap ? 'bg-[#0C1829] text-[#F8FAFC]' : 'bg-[#EEF3F8] text-[#0F172A]'
-        }`}
-      >
-        {/* Executive Top Command Bar */}
+      <div className="no-print h-screen w-full overflow-hidden flex flex-col bg-[#071122] text-[#F8FAFC]">
+        {/* Sleek <= 50px Executive Command Header */}
         <TopCommandBar
           state={simState}
+          apiMode={apiMode}
           t={t}
           lang={lang}
-          nightMap={nightMap}
+          rightCollapsed={rightCollapsed}
+          onToggleRightDrawer={() => setRightCollapsed((v) => !v)}
           onToggleLang={() => setLang((prev) => (prev === 'en' ? 'vi' : 'en'))}
-          onToggleNightMap={() => setNightMap((prev) => !prev)}
           onOptimizeRoutes={handleOptimizeRoutes}
           onToggleRun={handleToggleRun}
           onCycleSpeed={handleCycleSpeed}
+          onExportGeoJson={handleExportGeoJson}
           onExportCsv={handleExportCsv}
           onOpenPrintPreview={() => setPrintModalOpen(true)}
           shortcutsOpen={shortcutsOpen}
           onToggleShortcuts={() => setShortcutsOpen((prev) => !prev)}
         />
 
-        {/* Desktop 3-Zone Control Room (lg+) vs Mobile Workspace (< lg) */}
+        {/* Desktop Single-Drawer 3D Theater (76.4% Hero Canvas + 340px Collapsible Drawer) */}
         {isDesktop ? (
           <main className="flex flex-1 min-h-0 overflow-hidden relative">
-            {/* Left Collapsible Fleet Roster Panel */}
-            <aside
-              className={`shrink-0 border-r transition-all duration-200 overflow-hidden ${
-                nightMap ? 'border-[#1E293B]' : 'border-[#E2E8F0]'
-              } ${leftCollapsed ? 'w-0 border-r-0' : 'w-[316px]'}`}
-            >
-              {!leftCollapsed && (
-                <FleetRosterPanel
-                  state={simState}
-                  displayVehicles={displayVehicles}
-                  t={t}
-                  lang={lang}
-                  nightMap={nightMap}
-                  selectedVehicleId={selectedVehicleId}
-                  onSelectVehicle={handleSelectVehicle}
-                  onToggleCongestion={handleToggleCongestion}
-                  onInjectFault={handleInjectFault}
-                  onInjectRushOrder={handleInjectRushOrder}
-                  onResetShift={handleResetShift}
-                  onAckAlert={handleAckAlert}
-                  onRepairCompressor={handleRepairCompressor}
-                />
-              )}
-            </aside>
+            {/* Hero 3D Saigon Monsoon Command Viewport + 52px Shift Playback Scrubber */}
+            <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
+              <div className="flex-1 min-h-0 relative">
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center bg-[#060E1D] text-[#38BDF8] font-mono-tech text-xs font-bold">
+                      Initializing Saigon Monsoon 3D Cold-Chain Theater...
+                    </div>
+                  }
+                >
+                  <UrbanCityTwin3D
+                    simState={simState}
+                    displayVehicles={displayVehicles}
+                    displayGeofenceLog={displayGeofenceLog}
+                    twinState={twinState}
+                    onChangeTwinState={setTwinState}
+                    t={t}
+                    lang={lang}
+                    selectedVehicleId={selectedVehicleId}
+                    shiftProgressPct={effectiveProgressPct}
+                    reeferFaultActive={reeferFaultActive}
+                    showBaselineGhost={showBaselineGhost}
+                    lastCustomStopDelta={visibleCustomDelta}
+                    onDismissDelta={() =>
+                      setDeltaDismissedId(simState.lastCustomStopDelta?.stopId ?? null)
+                    }
+                    onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
+                    onSelectVehicle={handleSelectVehicle}
+                    onAddCustomStop={handleAddCustomStop}
+                    onChangeGeofenceRadius={handleChangeGeofenceRadius}
+                    onInjectReeferFault={handleInjectFault}
+                  />
+                </Suspense>
+              </div>
 
-            {/* Left Panel Collapse Handle */}
-            <button
-              type="button"
-              onClick={() => setLeftCollapsed((v) => !v)}
-              aria-label={leftCollapsed ? t.expandPanel : t.collapsePanel}
-              title={leftCollapsed ? t.expandPanel : t.collapsePanel}
-              className={`absolute top-1/2 -translate-y-1/2 z-20 w-5 h-12 rounded-r-lg border border-l-0 flex items-center justify-center shadow-sm transition-all cursor-pointer ${
-                nightMap
-                  ? 'bg-[#0F172A] border-[#334155] text-[#CBD5E1] hover:bg-[#1E293B]'
-                  : 'bg-[#FFFFFF] border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
-              }`}
-              style={{ left: leftCollapsed ? 0 : 316 }}
-            >
-              {leftCollapsed ? (
-                <ChevronRightIcon className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronLeftIcon className="w-3.5 h-3.5" />
-              )}
-            </button>
-
-            {/* Center Interactive GIS Vector Map Centerpiece + Shift Playback Bar */}
-            <section className="flex-1 min-w-0 h-full relative">
-              {renderMapWorkspace()}
+              <ShiftPlaybackBar
+                isScrubbing={isScrubbing}
+                playbackPlaying={playbackPlaying}
+                progressPct={effectiveProgressPct}
+                snapshot={playbackSnapshot}
+                liveShiftMin={liveMetrics.shiftMin}
+                liveCompletedStops={liveMetrics.completedStops}
+                liveTotalStops={liveMetrics.totalStops}
+                liveFuelBurnedLiters={liveMetrics.fuelBurnedLiters}
+                t={t}
+                onScrubChange={handleScrubChange}
+                onTogglePlaybackPlay={handleTogglePlaybackPlay}
+                onReturnToLive={handleReturnToLive}
+              />
             </section>
 
-            {/* Right Panel Collapse Handle */}
+            {/* Right Drawer Collapse Handle */}
             <button
               type="button"
               onClick={() => setRightCollapsed((v) => !v)}
               aria-label={rightCollapsed ? t.expandPanel : t.collapsePanel}
               title={rightCollapsed ? t.expandPanel : t.collapsePanel}
-              className={`absolute top-1/2 -translate-y-1/2 z-20 w-5 h-12 rounded-l-lg border border-r-0 flex items-center justify-center shadow-sm transition-all cursor-pointer ${
-                nightMap
-                  ? 'bg-[#0F172A] border-[#334155] text-[#CBD5E1] hover:bg-[#1E293B]'
-                  : 'bg-[#FFFFFF] border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]'
-              }`}
-              style={{ right: rightCollapsed ? 0 : 368 }}
+              className="absolute top-1/2 -translate-y-1/2 z-20 w-5 h-12 rounded-l-lg border border-r-0 border-[#1E3A5F] bg-[#081326] text-[#CBD5E1] hover:bg-[#132645] flex items-center justify-center shadow-md transition-all cursor-pointer"
+              style={{ right: rightCollapsed ? 0 : 340 }}
             >
               {rightCollapsed ? (
                 <ChevronLeftIcon className="w-3.5 h-3.5" />
@@ -653,106 +606,94 @@ export const App: React.FC = () => {
               )}
             </button>
 
-            {/* Right Collapsible Optimizer & Manifest Panel */}
+            {/* Single Collapsible 340px Right Workbench Drawer */}
             <aside
-              className={`shrink-0 border-l transition-all duration-200 overflow-hidden ${
-                nightMap ? 'border-[#1E293B]' : 'border-[#E2E8F0]'
-              } ${rightCollapsed ? 'w-0 border-l-0' : 'w-[368px]'}`}
+              className={`shrink-0 border-l border-[#1E3A5F] transition-all duration-200 overflow-hidden ${
+                rightCollapsed ? 'w-0 border-l-0' : 'w-[340px]'
+              }`}
             >
-              {!rightCollapsed && (
-                <RightControlPanel
-                  state={simState}
-                  displayVehicles={displayVehicles}
-                  displayGeofenceLog={displayGeofenceLog}
-                  t={t}
-                  lang={lang}
-                  nightMap={nightMap}
-                  activeTab={rightTab}
-                  onChangeTab={setRightTab}
-                  selectedVehicleId={selectedVehicleId}
-                  onSelectVehicle={handleSelectVehicle}
-                  onOptimizeRoutes={handleOptimizeRoutes}
-                  onSwitchRouteView={handleSwitchRouteView}
-                  onReorderStop={handleReorderStop}
-                  onRestoreOptimal={handleRestoreOptimal}
-                  onRepairCompressor={handleRepairCompressor}
-                  onEmergencyColdDepotReroute={handleEmergencyColdDepotReroute}
-                  onExportCsv={handleExportCsv}
-                  onExportJson={handleExportJson}
-                  onOpenPrintPreview={() => setPrintModalOpen(true)}
-                />
-              )}
+              {!rightCollapsed && renderRightDrawer(false)}
             </aside>
           </main>
         ) : (
+          /* Mobile Stacked Layout (Persistent 3D WebGL mount + Bottom Tabs) */
           <main className="flex flex-1 min-h-0 flex-col overflow-hidden">
             <div className="flex-1 min-h-0 overflow-hidden relative">
-              {mobileView === 'map' &&
-                renderMapWorkspace((vid) => {
-                  handleSelectVehicle(vid);
-                  setMobileView('optimizer');
-                })}
+              {/* Persistent 3D Theater Container (never unmounted on mobile tab switch) */}
+              <div
+                className={`absolute inset-0 flex flex-col overflow-hidden ${
+                  mobileView === 'map'
+                    ? 'opacity-100 pointer-events-auto z-10'
+                    : 'opacity-0 pointer-events-none z-0'
+                }`}
+              >
+                <div className="flex-1 min-h-0 relative">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex items-center justify-center bg-[#060E1D] text-[#38BDF8] font-mono-tech text-xs font-bold">
+                        Initializing Saigon Monsoon 3D Theater...
+                      </div>
+                    }
+                  >
+                    <UrbanCityTwin3D
+                      simState={simState}
+                      displayVehicles={displayVehicles}
+                      displayGeofenceLog={displayGeofenceLog}
+                      twinState={twinState}
+                      onChangeTwinState={setTwinState}
+                      t={t}
+                      lang={lang}
+                      selectedVehicleId={selectedVehicleId}
+                      shiftProgressPct={effectiveProgressPct}
+                      reeferFaultActive={reeferFaultActive}
+                      showBaselineGhost={showBaselineGhost}
+                      lastCustomStopDelta={visibleCustomDelta}
+                      onDismissDelta={() =>
+                        setDeltaDismissedId(simState.lastCustomStopDelta?.stopId ?? null)
+                      }
+                      onToggleBaselineGhost={() => setShowBaselineGhost((v) => !v)}
+                      onSelectVehicle={(vid) => {
+                        handleSelectVehicle(vid);
+                        setMobileView('fleet');
+                      }}
+                      onAddCustomStop={handleAddCustomStop}
+                      onChangeGeofenceRadius={handleChangeGeofenceRadius}
+                      onInjectReeferFault={handleInjectFault}
+                    />
+                  </Suspense>
+                </div>
 
-              {mobileView === 'fleet' && (
-                <FleetRosterPanel
-                  state={simState}
-                  displayVehicles={displayVehicles}
+                <ShiftPlaybackBar
+                  isScrubbing={isScrubbing}
+                  playbackPlaying={playbackPlaying}
+                  progressPct={effectiveProgressPct}
+                  snapshot={playbackSnapshot}
+                  liveShiftMin={liveMetrics.shiftMin}
+                  liveCompletedStops={liveMetrics.completedStops}
+                  liveTotalStops={liveMetrics.totalStops}
+                  liveFuelBurnedLiters={liveMetrics.fuelBurnedLiters}
                   t={t}
-                  lang={lang}
-                  nightMap={nightMap}
-                  selectedVehicleId={selectedVehicleId}
-                  onSelectVehicle={(vid) => {
-                    handleSelectVehicle(vid);
-                    setMobileView('optimizer');
-                  }}
-                  onToggleCongestion={handleToggleCongestion}
-                  onInjectFault={handleInjectFault}
-                  onInjectRushOrder={handleInjectRushOrder}
-                  onResetShift={handleResetShift}
-                  onAckAlert={handleAckAlert}
-                  onRepairCompressor={handleRepairCompressor}
+                  onScrubChange={handleScrubChange}
+                  onTogglePlaybackPlay={handleTogglePlaybackPlay}
+                  onReturnToLive={handleReturnToLive}
                 />
-              )}
+              </div>
 
-              {mobileView === 'optimizer' && (
-                <RightControlPanel
-                  state={simState}
-                  displayVehicles={displayVehicles}
-                  displayGeofenceLog={displayGeofenceLog}
-                  t={t}
-                  lang={lang}
-                  nightMap={nightMap}
-                  activeTab={rightTab}
-                  onChangeTab={setRightTab}
-                  selectedVehicleId={selectedVehicleId}
-                  onSelectVehicle={handleSelectVehicle}
-                  onOptimizeRoutes={handleOptimizeRoutes}
-                  onSwitchRouteView={handleSwitchRouteView}
-                  onReorderStop={handleReorderStop}
-                  onRestoreOptimal={handleRestoreOptimal}
-                  onRepairCompressor={handleRepairCompressor}
-                  onEmergencyColdDepotReroute={handleEmergencyColdDepotReroute}
-                  onExportCsv={handleExportCsv}
-                  onExportJson={handleExportJson}
-                  onOpenPrintPreview={() => setPrintModalOpen(true)}
-                />
+              {mobileView !== 'map' && (
+                <div className="absolute inset-0 z-20 overflow-hidden">
+                  {renderRightDrawer(true)}
+                </div>
               )}
             </div>
 
             {/* Mobile Bottom Navigation */}
-            <nav
-              className={`shrink-0 h-14 border-t grid grid-cols-3 ${
-                nightMap
-                  ? 'bg-[#0F172A] border-[#1E293B]'
-                  : 'bg-[#FFFFFF] border-[#E2E8F0]'
-              }`}
-            >
+            <nav className="shrink-0 h-14 border-t border-[#1E3A5F] bg-[#071122] grid grid-cols-3">
               <button
                 type="button"
                 onClick={() => setMobileView('map')}
                 data-testid="mobile-nav-map"
                 className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold cursor-pointer ${
-                  mobileView === 'map' ? 'text-[#0D9488]' : 'text-[#64748B]'
+                  mobileView === 'map' ? 'text-[#2DD4BF]' : 'text-[#94A3B8]'
                 }`}
               >
                 <LayersIcon className="w-4 h-4" />
@@ -761,10 +702,13 @@ export const App: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setMobileView('fleet')}
+                onClick={() => {
+                  setRightTab('manifest');
+                  setMobileView('fleet');
+                }}
                 data-testid="mobile-nav-fleet"
                 className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold cursor-pointer ${
-                  mobileView === 'fleet' ? 'text-[#1D4ED8]' : 'text-[#64748B]'
+                  mobileView === 'fleet' ? 'text-[#38BDF8]' : 'text-[#94A3B8]'
                 }`}
               >
                 <TruckIcon className="w-4 h-4" />
@@ -778,10 +722,13 @@ export const App: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setMobileView('optimizer')}
+                onClick={() => {
+                  if (rightTab === 'manifest') setRightTab('optimizer');
+                  setMobileView('optimizer');
+                }}
                 data-testid="mobile-nav-optimizer"
                 className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold cursor-pointer ${
-                  mobileView === 'optimizer' ? 'text-[#0D9488]' : 'text-[#64748B]'
+                  mobileView === 'optimizer' ? 'text-[#2DD4BF]' : 'text-[#94A3B8]'
                 }`}
               >
                 <RouteOptimizeIcon className="w-4 h-4" />
@@ -798,20 +745,16 @@ export const App: React.FC = () => {
           data-testid="shortcuts-legend-panel"
           role="dialog"
           aria-label={lang === 'vi' ? 'Bảng phím tắt Studio' : 'Studio Keyboard Shortcuts'}
-          className={`no-print fixed bottom-4 right-4 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-2xl ${
-            nightMap
-              ? 'bg-[#0B1528] border-[#1E3A5F] text-[#F8FAFC]'
-              : 'bg-[#FFFFFF] border-[#CBD5E1] text-[#0F172A]'
-          }`}
+          className="no-print fixed bottom-4 right-4 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-[#1E3A5F] bg-[#081326] text-[#F8FAFC] p-3.5 shadow-2xl"
         >
-          <div className="mb-2 flex items-center justify-between gap-2 border-b pb-2 border-current/10">
-            <span className="font-mono-tech text-[10.5px] font-bold uppercase tracking-wider text-[#0D9488]">
+          <div className="mb-2 flex items-center justify-between gap-2 border-b pb-2 border-[#1E3A5F]">
+            <span className="font-mono-tech text-[10.5px] font-bold uppercase tracking-wider text-[#2DD4BF]">
               {lang === 'vi' ? 'Phím Tắt Điều Hành' : 'Dispatch Shortcuts'}
             </span>
             <button
               type="button"
               onClick={() => setShortcutsOpen(false)}
-              className="px-1.5 py-0.5 rounded border border-current/20 font-mono-tech text-[10px] font-bold cursor-pointer hover:border-[#0D9488]"
+              className="px-1.5 py-0.5 rounded border border-[#334155] font-mono-tech text-[10px] font-bold cursor-pointer hover:border-[#2DD4BF]"
               aria-label="Close shortcuts"
             >
               ESC
@@ -819,16 +762,15 @@ export const App: React.FC = () => {
           </div>
           <div className="space-y-1.5 font-mono-tech text-[11px]">
             {[
-              { k: '1-4', d: lang === 'vi' ? 'Chuyển tab CVRP / Vận đơn / Lạnh / EV' : 'Switch Optimizer / Manifest / Cold / EV' },
-              { k: '5 / 6', d: lang === 'vi' ? 'Chuyển 3D Đô thị / 2D GIS' : 'Switch 3D Twin / 2D Vector GIS' },
+              { k: '1-4', d: lang === 'vi' ? 'Chuyển tab CVRP / Đội Xe / Nhiệt / EV' : 'Switch CVRP / Fleet / Thermal / EV' },
               { k: 'Space', d: lang === 'vi' ? 'Chạy / Tạm dừng mô phỏng' : 'Play / Pause fleet simulation' },
-              { k: 'R', d: lang === 'vi' ? 'Đặt lại góc máy 3D / bản đồ' : 'Reset 3D camera / map view' },
+              { k: 'R', d: lang === 'vi' ? 'Đặt lại góc máy 3D Saigon' : 'Reset 3D Saigon camera' },
               { k: 'L', d: lang === 'vi' ? 'Đổi ngôn ngữ EN / VI' : 'Toggle EN / VI language' },
               { k: '?', d: lang === 'vi' ? 'Hiện / Ẩn bảng phím tắt' : 'Toggle shortcuts legend' },
             ].map((row) => (
               <div key={row.k} className="flex items-center justify-between gap-2">
-                <span className="opacity-80">{row.d}</span>
-                <kbd className="rounded border border-current/20 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                <span className="text-[#CBD5E1]">{row.d}</span>
+                <kbd className="rounded border border-[#334155] bg-[#0B1B33] px-1.5 py-0.5 text-[10px] font-bold shrink-0">
                   {row.k}
                 </kbd>
               </div>

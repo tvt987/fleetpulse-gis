@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "11.0.0",
+  "project": "fleetpulse-gis",
+  "description": "Locked Wave 11 cross-language mathematical parity fixtures shared by Frontend Vitest and .NET 10 xUnit.",
+  "cvrp": {
+    "dispatchStartMin": 480,
+    "tortuosityFactor": 1.28,
+    "expectedTotalStops": 24,
+    "expectedTotalWeightKg": 23200,
+    "expectedTotalVolumeM3": 106.1,
+    "expectedFifoDistKm": 570.59,
+    "expectedOptDistKm": 407.39,
+    "expectedDistanceSavedKm": 163.2,
+    "expectedDistanceSavedPct": 28.6,
+    "toleranceKm": 0.05
+  },
+  "astarFloodAvoidance": [
+    {
+      "id": "central-d1-monsoon-flood",
+      "startNodeId": "N_2_4",
+      "goalNodeId": "N_4_2",
+      "hazards": [
+        {
+          "id": "GV-FLD-1",
+          "kind": "FLOOD_ZONE",
+          "x": 0,
+          "z": 0,
+          "radiusUnits": 8.0,
+          "penaltyFactor": 24.0
+        }
+      ],
+      "expectedNodeIds": ["N_2_4", "N_2_3", "N_2_2", "N_3_2", "N_4_2"],
+      "expectedDistanceKm": 6.72,
+      "expectedFloodedEdges": 0
+    },
+    {
+      "id": "bason-bridge-surge-flood",
+      "startNodeId": "N_3_2",
+      "goalNodeId": "N_3_4",
+      "hazards": [
+        {
+          "id": "GV-FLD-2",
+          "kind": "FLOOD_ZONE",
+          "x": 7,
+          "z": 0,
+          "radiusUnits": 6.2,
+          "penaltyFactor": 24.0
+        }
+      ],
+      "expectedNodeIds": ["N_3_2", "N_2_2", "N_2_3", "N_2_4", "N_3_4"],
+      "expectedDistanceKm": 6.72,
+      "expectedFloodedEdges": 0
+    },
+    {
+      "id": "dual-thuthiem-saigon-monsoon",
+      "startNodeId": "N_1_5",
+      "goalNodeId": "N_5_3",
+      "hazards": [
+        {
+          "id": "GV-FLD-3A",
+          "kind": "FLOOD_ZONE",
+          "x": 14,
+          "z": 0,
+          "radiusUnits": 7.5,
+          "penaltyFactor": 24.0
+        },
+        {
+          "id": "GV-FLD-3B",
+          "kind": "FLOOD_ZONE",
+          "x": 0,
+          "z": 14,
+          "radiusUnits": 7.5,
+          "penaltyFactor": 24.0
+        }
+      ],
+      "expectedNodeIds": ["N_1_5", "N_2_4", "N_3_3", "N_4_2", "N_5_3"],
+      "expectedDistanceKm": 9.5,
+      "expectedFloodedEdges": 0
+    }
+  ],
+  "newtonColdChain": {
+    "t0C": -18.5,
+    "ambientTempC": 34.0,
+    "kPerMin": 0.0044,
+    "breachThresholdMinus15C": -15.0,
+    "expectedBreachMinus15Min": 15.6802,
+    "criticalThresholdMinus12C": -12.0,
+    "expectedBreachMinus12Min": 30.039,
+    "probeElapsedMin": 30.0,
+    "expectedTempAt30MinC": -12.0079,
+    "tolerance": 0.001,
+    "shiftFaultSimulation": {
+      "profile": "FROZEN_PHARMA_SEAFOOD",
+      "ambientTempC": 34.0,
+      "doorOpenMinPerStop": 6.0,
+      "stopCount": 6,
+      "faultMode": "REEFER_FAULT",
+      "faultStartMin": 180,
+      "shiftDurationMin": 540,
+      "stepMin": 5,
+      "expectedMktC": 14.04,
+      "expectedPeakTempC": 26.55,
+      "expectedTimeToBreachMin": 29,
+      "expectedCriticalBreachMinutes": 332
+    }
+  },
+  "evElectrification": {
+    "fleetSize": 15,
+    "dailyKmPerVan": 145,
+    "operatingDaysPerYear": 300,
+    "expectedAnnualFleetKm": 652500,
+    "expectedAnnualScope1Co2Tonnes": 271.05,
+    "expectedAnnualScope2Co2Tonnes": 119.92,
+    "expectedBreakevenMonth": 30,
+    "expectedFiveYearNetTcoSavingsVnd": 5587839000
+  }
+}

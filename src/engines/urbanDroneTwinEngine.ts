@@ -839,8 +839,115 @@ export function evaluateEdgeHazardPenalty(
   return { multiplier, affectedHazardIds };
 }
 
+export function isEdgeFlooded(
+  u: UrbanRoadNode,
+  v: UrbanRoadNode,
+  hazards: readonly UrbanHazardZone[],
+): boolean {
+  for (const hz of hazards) {
+    if (hz.kind !== 'FLOOD_ZONE') continue;
+    const dist = pointToSegmentDistanceXZ(hz.x, hz.z, u.x, u.z, v.x, v.z);
+    if (dist <= hz.radiusUnits) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function countFloodedEdgesOnPath(
+  nodes: readonly UrbanRoadNode[],
+  nodeIds: readonly string[],
+  hazards: readonly UrbanHazardZone[],
+): number {
+  if (nodeIds.length < 2 || hazards.length === 0) return 0;
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  let count = 0;
+  for (let i = 1; i < nodeIds.length; i++) {
+    const u = nodeMap.get(nodeIds[i - 1]);
+    const v = nodeMap.get(nodeIds[i]);
+    if (u && v && isEdgeFlooded(u, v, hazards)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function runAStarSearch(
+  nodeMap: Map<string, UrbanRoadNode>,
+  adj: Map<string, Array<{ to: string; edge: UrbanRoadEdge }>>,
+  startNode: UrbanRoadNode,
+  goalNode: UrbanRoadNode,
+  hazards: readonly UrbanHazardZone[],
+  hardExcludeFloods: boolean,
+): string[] | null {
+  const startNodeId = startNode.id;
+  const goalNodeId = goalNode.id;
+  const gScore = new Map<string, number>([[startNodeId, 0]]);
+  const fScore = new Map<string, number>([
+    [
+      startNodeId,
+      (distanceXZ(startNode, goalNode) * WORLD_SCALE_M_PER_UNIT) / 1000,
+    ],
+  ]);
+  const cameFrom = new Map<string, string>();
+  const openSet = new Set<string>([startNodeId]);
+  const closedSet = new Set<string>();
+
+  while (openSet.size > 0) {
+    let current = '';
+    let bestF = Infinity;
+    for (const id of openSet) {
+      const f = fScore.get(id) ?? Infinity;
+      if (f < bestF || (f === bestF && id < current)) {
+        bestF = f;
+        current = id;
+      }
+    }
+
+    if (current === goalNodeId) {
+      const nodeIds: string[] = [];
+      let cursor: string | undefined = goalNodeId;
+      while (cursor) {
+        nodeIds.push(cursor);
+        cursor = cameFrom.get(cursor);
+      }
+      nodeIds.reverse();
+      return nodeIds[0] === startNodeId ? nodeIds : null;
+    }
+
+    openSet.delete(current);
+    closedSet.add(current);
+
+    const currNode = nodeMap.get(current)!;
+    const neighbors = adj.get(current) ?? [];
+
+    for (const { to, edge } of neighbors) {
+      if (closedSet.has(to)) continue;
+      const nextNode = nodeMap.get(to)!;
+      if (hardExcludeFloods && isEdgeFlooded(currNode, nextNode, hazards)) {
+        continue;
+      }
+      const { multiplier } = evaluateEdgeHazardPenalty(currNode, nextNode, hazards);
+      const stepCost = edge.distanceKm * multiplier;
+      const tentativeG = (gScore.get(current) ?? Infinity) + stepCost;
+
+      if (tentativeG < (gScore.get(to) ?? Infinity) - 1e-9) {
+        cameFrom.set(to, current);
+        gScore.set(to, tentativeG);
+        const h = (distanceXZ(nextNode, goalNode) * WORLD_SCALE_M_PER_UNIT) / 1000;
+        fScore.set(to, tentativeG + h);
+        openSet.add(to);
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Deterministic <1ms Hazard-Aware A* shortest path on the HCMC urban arterial graph.
+ * Pass 1 enforces HARD ZERO-TRAVERSAL exclusion of any edge intersecting a FLOOD_ZONE;
+ * Pass 2 falls back to penalized traversal ONLY if an endpoint itself is completely flooded in.
  */
 export function findHazardAwarePath(
   nodes: readonly UrbanRoadNode[],
@@ -885,62 +992,15 @@ export function findHazardAwarePath(
     adj.get(e.to)!.push({ to: e.from, edge: e });
   }
 
-  const gScore = new Map<string, number>([[startNodeId, 0]]);
-  const fScore = new Map<string, number>([
-    [
-      startNodeId,
-      (distanceXZ(startNode, goalNode) * WORLD_SCALE_M_PER_UNIT) / 1000,
-    ],
-  ]);
-  const cameFrom = new Map<string, string>();
-  const openSet = new Set<string>([startNodeId]);
-  const closedSet = new Set<string>();
-
-  while (openSet.size > 0) {
-    let current = '';
-    let bestF = Infinity;
-    for (const id of openSet) {
-      const f = fScore.get(id) ?? Infinity;
-      if (f < bestF) {
-        bestF = f;
-        current = id;
-      }
-    }
-
-    if (current === goalNodeId) break;
-    openSet.delete(current);
-    closedSet.add(current);
-
-    const currNode = nodeMap.get(current)!;
-    const neighbors = adj.get(current) ?? [];
-
-    for (const { to, edge } of neighbors) {
-      if (closedSet.has(to)) continue;
-      const nextNode = nodeMap.get(to)!;
-      const { multiplier } = evaluateEdgeHazardPenalty(currNode, nextNode, hazards);
-      const stepCost = edge.distanceKm * multiplier;
-      const tentativeG = (gScore.get(current) ?? Infinity) + stepCost;
-
-      if (tentativeG < (gScore.get(to) ?? Infinity)) {
-        cameFrom.set(to, current);
-        gScore.set(to, tentativeG);
-        const h = (distanceXZ(nextNode, goalNode) * WORLD_SCALE_M_PER_UNIT) / 1000;
-        fScore.set(to, tentativeG + h);
-        openSet.add(to);
-      }
-    }
+  const hasFlood = hazards.some((h) => h.kind === 'FLOOD_ZONE');
+  let nodeIds = hasFlood
+    ? runAStarSearch(nodeMap, adj, startNode, goalNode, hazards, true)
+    : null;
+  if (!nodeIds) {
+    nodeIds = runAStarSearch(nodeMap, adj, startNode, goalNode, hazards, false);
   }
 
-  // Reconstruct path
-  const nodeIds: string[] = [];
-  let cursor: string | undefined = goalNodeId;
-  while (cursor) {
-    nodeIds.push(cursor);
-    cursor = cameFrom.get(cursor);
-  }
-  nodeIds.reverse();
-
-  if (nodeIds[0] !== startNodeId) {
+  if (!nodeIds || nodeIds[0] !== startNodeId) {
     return {
       nodeIds: [startNodeId, goalNodeId],
       waypointsXZ: [

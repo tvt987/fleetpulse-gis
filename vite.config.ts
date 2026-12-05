@@ -17,34 +17,31 @@ export default defineConfig({
           if (id.includes('node_modules/three')) {
             return 'vendor-three';
           }
-          if (id.includes('/src/engines/urbanDroneTwinEngine')) {
-            return 'engine-urbandrone';
-          }
-          if (id.includes('/src/data/corridorData')) {
-            return 'corridor-data';
-          }
-          if (id.includes('/src/i18n/translations')) {
-            return 'i18n-locales';
-          }
-          if (id.includes('/src/engines/coldChainThermalEngine')) {
-            return 'engine-coldchain';
-          }
-          if (id.includes('/src/engines/evFleetCarbonEngine')) {
-            return 'engine-evcarbon';
+          if (
+            id.includes('/src/graphics/') ||
+            id.includes('/src/engines/saigonMonsoonSceneEngine')
+          ) {
+            return 'graphics-aaa';
           }
           if (
-            id.includes('/src/engines/vrpSolverEngine') ||
-            id.includes('/src/engines/geoMathEngine')
+            id.includes('/src/components/RightControlPanel') ||
+            id.includes('/src/components/ColdChainThermalPanel') ||
+            id.includes('/src/components/EvCarbonTradeoffLab') ||
+            id.includes('/src/components/CorridorVectorMap') ||
+            id.includes('/src/components/GeofenceEditorCard') ||
+            id.includes('/src/components/A4PrintManifest') ||
+            id.includes('/src/components/ThermalChart') ||
+            id.includes('/src/engines/coldChainThermalEngine') ||
+            id.includes('/src/engines/evFleetCarbonEngine')
           ) {
-            return 'engine-vrp';
+            return 'workbench-deep';
           }
           if (
-            id.includes('/src/engines/fleetTelemetryEngine') ||
-            id.includes('/src/engines/geofenceLogEngine') ||
-            id.includes('/src/engines/shiftPlaybackEngine') ||
-            id.includes('/src/engines/dispatchExportEngine')
+            id.includes('/src/data/corridorData') ||
+            id.includes('/src/i18n/translations') ||
+            id.includes('/src/engines/')
           ) {
-            return 'engine-telemetry';
+            return 'engine-core';
           }
           return undefined;
         },

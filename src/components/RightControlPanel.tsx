@@ -10,6 +10,7 @@ import type {
 } from '../engines/types';
 import type { Translations } from '../i18n/translations';
 import {
+  AlertTriangleIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   DownloadIcon,
@@ -19,8 +20,12 @@ import {
   RadarIcon,
   RotateCcwIcon,
   RouteOptimizeIcon,
+  ShieldCheckIcon,
   SnowflakeIcon,
+  ThermometerIcon,
+  TruckIcon,
   WrenchIcon,
+  ZapIcon,
 } from './Icons';
 
 const ThermalChart = lazy(() => import('./ThermalChart'));
@@ -29,7 +34,7 @@ const EvCarbonTradeoffLab = lazy(() => import('./EvCarbonTradeoffLab'));
 
 export type RightPanelTab = 'optimizer' | 'manifest' | 'thermal' | 'carbon';
 
-interface RightControlPanelProps {
+export interface RightControlPanelProps {
   state: FleetSimulationState;
   displayVehicles: Readonly<Record<string, VehicleTelemetryState>>;
   displayGeofenceLog: readonly GeofenceEvent[];
@@ -44,7 +49,13 @@ interface RightControlPanelProps {
   onSwitchRouteView: (view: ActiveRouteView) => void;
   onReorderStop: (vehicleId: string, fromIndex: number, toIndex: number) => void;
   onRestoreOptimal: (vehicleId: string) => void;
+  onToggleCongestion: () => void;
+  onInjectFault: () => void;
+  onInjectRushOrder: () => void;
+  onResetShift: () => void;
+  onAckAlert: (alertId: string) => void;
   onRepairCompressor: (vehicleId: string) => void;
+  onSyncFleetFault?: (faultActive: boolean) => void;
   onEmergencyColdDepotReroute?: (
     depotName: string,
     depotCode: string,
@@ -52,6 +63,7 @@ interface RightControlPanelProps {
     profileCode: string,
     rescuedUsd: number,
   ) => void;
+  onExportGeoJson: () => void;
   onExportCsv: () => void;
   onExportJson: () => void;
   onOpenPrintPreview: () => void;
@@ -72,8 +84,15 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   onSwitchRouteView,
   onReorderStop,
   onRestoreOptimal,
+  onToggleCongestion,
+  onInjectFault,
+  onInjectRushOrder,
+  onResetShift,
+  onAckAlert,
   onRepairCompressor,
+  onSyncFleetFault,
   onEmergencyColdDepotReroute,
+  onExportGeoJson,
   onExportCsv,
   onExportJson,
   onOpenPrintPreview,
@@ -85,20 +104,23 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   const selectedSpec =
     state.vehicleSpecs.find((v) => v.id === selectedVehicleId) ??
     state.vehicleSpecs[0];
-  const selectedLive = displayVehicles[selectedSpec.id] ?? state.vehicles[selectedSpec.id];
+  const selectedLive =
+    displayVehicles[selectedSpec.id] ?? state.vehicles[selectedSpec.id];
   const selectedRoute = activeSolution.routes.find(
     (r) => r.vehicleId === selectedSpec.id,
   );
   const selectedOverride = state.manualOverrides[selectedSpec.id] ?? null;
 
-  const panelBg = nightMap
-    ? 'bg-[#0F172A] border-[#1E293B] text-[#F8FAFC]'
-    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A]';
-  const cardBg = nightMap
-    ? 'bg-[#162234] border-[#26354C]'
-    : 'bg-[#F8FAFC] border-[#E2E8F0]';
-  const divider = nightMap ? 'border-[#1E293B]' : 'border-[#E2E8F0]';
-  const muted = nightMap ? 'text-[#94A3B8]' : 'text-[#64748B]';
+  const thuThiemActive = state.incidents.some(
+    (i) => i.id === 'INC-THUTHIEM' && i.active,
+  );
+  const activeAlerts = state.alerts.filter((a) => !a.acknowledged);
+
+  // Cohesive Storm-Blue Monsoon Saigon tactical palette
+  const panelBg = 'bg-[#081326] border-[#1E3A5F] text-[#F8FAFC]';
+  const cardBg = 'bg-[#0D1C34] border-[#1E3A5F]';
+  const divider = 'border-[#1E3A5F]';
+  const muted = 'text-[#94A3B8]';
 
   const nominalCount = Object.values(state.vehicles).filter(
     (v) => v.thermalStatus === 'NOMINAL',
@@ -120,14 +142,13 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
   const annualTonsCo2Saved = (state.comparison.co2SavedKg * 260) / 1000;
 
   return (
-    <div className={`h-full flex flex-col overflow-hidden ${panelBg}`}>
-      {/* Segmented Navigation Tabs */}
+    <div
+      data-testid="right-control-panel"
+      className={`h-full flex flex-col overflow-hidden ${panelBg}`}
+    >
+      {/* Segmented Navigation Tabs (proportional grid guarantees zero EN/VI truncation) */}
       <div className={`p-2 border-b shrink-0 ${divider}`}>
-        <div
-          className={`grid grid-cols-4 gap-1 p-1 rounded-xl ${
-            nightMap ? 'bg-[#0B1220]' : 'bg-[#F1F5F9]'
-          }`}
-        >
+        <div className="grid grid-cols-[0.82fr_0.92fr_1.22fr_1.04fr] gap-1 p-1 rounded-xl bg-[#050C1A] border border-[#1E3A5F]/80">
           {(
             [
               ['optimizer', t.tabOptimizer],
@@ -143,12 +164,10 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 type="button"
                 onClick={() => onChangeTab(tabKey)}
                 data-testid={`right-tab-${tabKey}`}
-                className={`py-1.5 px-1.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer truncate ${
+                className={`py-1.5 px-1 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer whitespace-nowrap text-center ${
                   active
-                    ? nightMap
-                      ? 'bg-[#1E293B] text-[#FFFFFF] shadow-xs'
-                      : 'bg-[#FFFFFF] text-[#0F172A] shadow-xs'
-                    : `${muted} hover:text-current`
+                    ? 'bg-[#0EA5E9] text-[#04101F] shadow-xs'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
                 {label}
@@ -166,18 +185,18 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             <div className={`p-3 rounded-xl border ${cardBg}`}>
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-xs font-extrabold flex items-center gap-1.5">
-                    <RouteOptimizeIcon className="w-4 h-4 text-[#0D9488]" />
+                  <h2 className="text-xs font-extrabold flex items-center gap-1.5 text-[#F8FAFC]">
+                    <RouteOptimizeIcon className="w-4 h-4 text-[#2DD4BF]" />
                     <span>{t.cvrpTitle}</span>
                   </h2>
                   <p className={`text-[10px] mt-0.5 ${muted}`}>{t.cvrpSubtitle}</p>
                 </div>
                 <span
                   data-testid="optimizer-savings-badge"
-                  className={`font-mono-tech text-xs font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
+                  className={`font-mono-tech text-[11px] font-extrabold px-2 py-0.5 rounded-md shrink-0 ${
                     isOptimized
                       ? 'bg-[#0D9488] text-white'
-                      : 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                      : 'bg-[#78350F]/60 text-[#FDE68A] border border-[#F59E0B]/50'
                   }`}
                 >
                   {isOptimized
@@ -192,12 +211,10 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   type="button"
                   onClick={() => onSwitchRouteView('BASELINE')}
                   data-testid="view-baseline-btn"
-                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                     !isOptimized
-                      ? 'bg-[#0F172A] border-[#0F172A] text-white'
-                      : nightMap
-                        ? 'bg-[#0F172A] border-[#334155] text-[#CBD5E1]'
-                        : 'bg-white border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9]'
+                      ? 'bg-[#F59E0B] border-[#FBBF24] text-[#071122]'
+                      : 'bg-[#081326] border-[#1E3A5F] text-[#CBD5E1] hover:border-[#38BDF8]'
                   }`}
                 >
                   {t.viewBaseline}
@@ -206,10 +223,10 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   type="button"
                   onClick={onOptimizeRoutes}
                   data-testid="panel-optimize-btn"
-                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                     isOptimized
-                      ? 'bg-[#0D9488] border-[#0D9488] text-white'
-                      : 'bg-[#0D9488]/10 border-[#0D9488] text-[#0F766E] hover:bg-[#0D9488] hover:text-white'
+                      ? 'bg-[#0D9488] border-[#2DD4BF] text-white'
+                      : 'bg-[#0D9488]/20 border-[#2DD4BF]/60 text-[#5EEAD4] hover:bg-[#0D9488] hover:text-white'
                   }`}
                 >
                   {isOptimized ? t.viewOptimized : t.optimizeRoutes}
@@ -222,19 +239,15 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className={muted}>{t.beforeBaseline}</span>
                     <span
-                      className="font-mono-tech font-bold"
+                      className="font-mono-tech font-bold text-[#E2E8F0]"
                       data-testid="baseline-km-value"
                     >
                       {baseline.totalDistanceKm.toFixed(1)} km
                     </span>
                   </div>
-                  <div
-                    className={`h-2.5 rounded-full overflow-hidden ${
-                      nightMap ? 'bg-[#0B1220]' : 'bg-[#E2E8F0]'
-                    }`}
-                  >
+                  <div className="h-2 rounded-full overflow-hidden bg-[#050C1A]">
                     <div
-                      className="h-full rounded-full bg-[#94A3B8]"
+                      className="h-full rounded-full bg-[#64748B]"
                       style={{ width: '100%' }}
                     />
                   </div>
@@ -242,23 +255,19 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
 
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
-                    <span className="font-semibold text-[#0D9488]">
+                    <span className="font-semibold text-[#2DD4BF]">
                       {t.afterOptimized}
                     </span>
                     <span
-                      className="font-mono-tech font-bold text-[#0D9488]"
+                      className="font-mono-tech font-bold text-[#2DD4BF]"
                       data-testid="optimized-km-value"
                     >
                       {optimized.totalDistanceKm.toFixed(1)} km
                     </span>
                   </div>
-                  <div
-                    className={`h-2.5 rounded-full overflow-hidden ${
-                      nightMap ? 'bg-[#0B1220]' : 'bg-[#E2E8F0]'
-                    }`}
-                  >
+                  <div className="h-2 rounded-full overflow-hidden bg-[#050C1A]">
                     <div
-                      className="h-full rounded-full bg-[#0D9488] transition-all duration-500"
+                      className="h-full rounded-full bg-[#14B8A6] transition-all duration-500"
                       style={{
                         width: `${
                           baseline.totalDistanceKm > 0
@@ -282,9 +291,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
               <div
                 className={`p-2.5 rounded-xl border ${
                   isOptimized
-                    ? nightMap
-                      ? 'bg-[#0C2625] border-[#134E4A]'
-                      : 'bg-[#F0FDFA] border-[#99F6E4]'
+                    ? 'bg-[#0A262A] border-[#14B8A6]/50'
                     : cardBg
                 }`}
               >
@@ -292,7 +299,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   {t.distanceSaved}
                 </div>
                 <div
-                  className="font-mono-tech text-base font-extrabold text-[#0D9488] mt-0.5"
+                  className="font-mono-tech text-base font-extrabold text-[#2DD4BF] mt-0.5"
                   data-testid="saved-km-kpi"
                 >
                   {isOptimized
@@ -310,7 +317,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 <div className={`text-[10px] font-semibold uppercase ${muted}`}>
                   {t.fuelSaved}
                 </div>
-                <div className="font-mono-tech text-base font-extrabold text-[#1D4ED8] mt-0.5">
+                <div className="font-mono-tech text-base font-extrabold text-[#38BDF8] mt-0.5">
                   {isOptimized
                     ? `${state.comparison.fuelSavedLiters.toFixed(1)} L`
                     : '0.0 L'}
@@ -324,7 +331,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 <div className={`text-[10px] font-semibold uppercase ${muted}`}>
                   {t.costSaved}
                 </div>
-                <div className="font-mono-tech text-base font-extrabold mt-0.5">
+                <div className="font-mono-tech text-base font-extrabold text-[#F8FAFC] mt-0.5">
                   {isOptimized
                     ? `$${state.comparison.costSavedUsd.toFixed(0)}`
                     : '$0'}
@@ -340,7 +347,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 <div className={`text-[10px] font-semibold uppercase ${muted}`}>
                   {t.carbonSaved}
                 </div>
-                <div className="font-mono-tech text-base font-extrabold text-[#0D9488] mt-0.5">
+                <div className="font-mono-tech text-base font-extrabold text-[#34D399] mt-0.5">
                   {isOptimized
                     ? `${state.comparison.co2SavedKg.toFixed(1)} kg`
                     : '0.0 kg'}
@@ -359,22 +366,24 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
               <div className="grid grid-cols-3 gap-2 font-mono-tech text-xs">
                 <div>
                   <div className={`text-[10px] font-sans ${muted}`}>{t.computeTime}</div>
-                  <div className="font-bold">{optimized.computeTimeMs.toFixed(2)} ms</div>
+                  <div className="font-bold text-[#F8FAFC]">
+                    {optimized.computeTimeMs.toFixed(2)} ms
+                  </div>
                 </div>
                 <div>
                   <div className={`text-[10px] font-sans ${muted}`}>{t.cwMerges}</div>
-                  <div className="font-bold text-[#1D4ED8]">{optimized.savingsMerges}</div>
+                  <div className="font-bold text-[#38BDF8]">{optimized.savingsMerges}</div>
                 </div>
                 <div>
                   <div className={`text-[10px] font-sans ${muted}`}>{t.twoOptSwaps}</div>
-                  <div className="font-bold text-[#0D9488]">{optimized.twoOptSwaps}</div>
+                  <div className="font-bold text-[#2DD4BF]">{optimized.twoOptSwaps}</div>
                 </div>
               </div>
             </div>
 
             {/* Fleet Route Allocation Table */}
             <div className={`rounded-xl border overflow-hidden ${cardBg}`}>
-              <div className={`px-3 py-2 border-b text-[11px] font-bold ${divider}`}>
+              <div className={`px-3 py-2 border-b text-[11px] font-bold text-[#E2E8F0] ${divider}`}>
                 {t.fleetRouteBreakdown} ({activeSolution.totalStopsServed} stops)
               </div>
               <div className="overflow-x-auto">
@@ -402,27 +411,23 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                             onChangeTab('manifest');
                           }}
                           className={`border-b last:border-b-0 cursor-pointer transition-colors ${divider} ${
-                            active
-                              ? nightMap
-                                ? 'bg-[#1E3A5F]/40'
-                                : 'bg-[#EFF6FF]'
-                              : 'hover:bg-black/5'
+                            active ? 'bg-[#173255]' : 'hover:bg-[#122645]'
                           }`}
                         >
-                          <td className="py-1.5 px-2.5 font-mono-tech font-bold">
+                          <td className="py-1.5 px-2.5 font-mono-tech font-bold text-[#F8FAFC]">
                             <span
                               className="inline-block w-2 h-2 rounded-full mr-1.5"
                               style={{ backgroundColor: spec.routeColor }}
                             />
                             {spec.plate}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono-tech">
+                          <td className="py-1.5 px-2 text-right font-mono-tech text-[#CBD5E1]">
                             {route.stops.length}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono-tech font-semibold">
+                          <td className="py-1.5 px-2 text-right font-mono-tech font-semibold text-[#E2E8F0]">
                             {route.totalDistanceKm.toFixed(1)} km
                           </td>
-                          <td className="py-1.5 px-2.5 text-right font-mono-tech text-[#0D9488] font-semibold">
+                          <td className="py-1.5 px-2.5 text-right font-mono-tech text-[#2DD4BF] font-semibold">
                             {route.weightUtilizationPct.toFixed(0)}%
                           </td>
                         </tr>
@@ -435,9 +440,168 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
           </>
         )}
 
-        {/* ================= TAB 2: SELECTED VEHICLE & STOP MANIFEST ================= */}
+        {/* ================= TAB 2: FLEET ROSTER, INCIDENTS & STOP MANIFEST ================= */}
         {activeTab === 'manifest' && selectedLive && selectedRoute && (
           <>
+            {/* Compact Incident & Dispatch Injection Deck */}
+            <div className={`p-2.5 rounded-xl border ${cardBg}`}>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-1.5 text-[#FDE68A]">
+                  <ZapIcon className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  <span>{t.incidentDeck}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onResetShift}
+                  data-testid="reset-shift-btn"
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border border-[#334155] text-[#CBD5E1] hover:bg-[#1E293B] cursor-pointer"
+                >
+                  <RotateCcwIcon className="w-3 h-3" />
+                  {t.resetShift}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleCongestion}
+                  data-testid="inject-congestion-btn"
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
+                    thuThiemActive
+                      ? 'bg-[#D97706] border-[#FBBF24] text-white'
+                      : 'bg-[#172338] border-[#334155] text-[#FDE68A] hover:border-[#F59E0B]'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {thuThiemActive ? t.clearCongestion : t.injectCongestion}
+                    </span>
+                  </span>
+                  <span className="font-mono-tech text-[10px] opacity-90 shrink-0">-74% SPD</span>
+                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onInjectFault}
+                    data-testid="inject-fault-btn"
+                    className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border bg-[#3B1219] border-[#EF4444]/60 text-[#FCA5A5] hover:bg-[#7F1D1D] text-[10.5px] font-bold cursor-pointer"
+                  >
+                    <ThermometerIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t.injectFault}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onInjectRushOrder}
+                    disabled={state.rushOrderInjected}
+                    data-testid="inject-rush-btn"
+                    className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-[10.5px] font-bold ${
+                      state.rushOrderInjected
+                        ? 'opacity-60 cursor-not-allowed bg-[#0A262A] border-[#14B8A6]/40 text-[#5EEAD4]'
+                        : 'bg-[#112A52] border-[#38BDF8]/50 text-[#7DD3FC] hover:bg-[#1D4ED8] hover:text-white cursor-pointer'
+                    }`}
+                  >
+                    <ZapIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {state.rushOrderInjected ? t.rushInserted : t.injectRush}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Active Alerts Compact Strip */}
+              {activeAlerts.length > 0 ? (
+                <div className="mt-2 space-y-1.5" data-testid="alerts-feed">
+                  {activeAlerts.slice(0, 2).map((alert) => (
+                    <div
+                      key={alert.id}
+                      data-testid={`alert-item-${alert.kind}`}
+                      className="p-2 rounded-lg border bg-[#3B1219]/90 border-[#EF4444]/60 text-[#FECACA] text-[10.5px]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold leading-snug">
+                          {lang === 'vi' ? alert.titleVi : alert.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onAckAlert(alert.id)}
+                          className="text-[9.5px] font-bold underline shrink-0 cursor-pointer"
+                        >
+                          {t.acknowledge}
+                        </button>
+                      </div>
+                      <p className="text-[10px] opacity-90 mt-0.5 leading-snug">
+                        {lang === 'vi' ? alert.detailVi : alert.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  data-testid="alerts-feed"
+                  className="mt-2 flex items-center gap-1.5 px-2 py-1 rounded-lg border bg-[#0A262A] border-[#14B8A6]/40 text-[#5EEAD4] text-[10px]"
+                >
+                  <ShieldCheckIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.noActiveAlerts}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Compact Fleet Unit Selector Pills */}
+            <div className={`p-2.5 rounded-xl border ${cardBg}`}>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider flex items-center gap-1.5 text-[#7DD3FC]">
+                  <TruckIcon className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>{t.fleetRoster}</span>
+                </span>
+                <span className={`font-mono-tech text-[10px] ${muted}`}>
+                  {state.vehicleSpecs.length} units
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {state.vehicleSpecs.map((spec) => {
+                  const liveV = displayVehicles[spec.id] ?? state.vehicles[spec.id];
+                  const active = spec.id === selectedSpec.id;
+                  const breached = liveV?.thermalStatus === 'BREACH';
+                  return (
+                    <button
+                      key={spec.id}
+                      type="button"
+                      onClick={() => onSelectVehicle(spec.id)}
+                      data-testid={`vehicle-card-${spec.id}`}
+                      className={`text-left px-2 py-1.5 rounded-lg border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#173255] border-[#38BDF8] ring-1 ring-[#38BDF8]/40'
+                          : 'bg-[#081326] border-[#1E3A5F] hover:border-[#38BDF8]/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono-tech text-[10.5px] font-bold text-[#F8FAFC] truncate">
+                          <span
+                            className="inline-block w-2 h-2 rounded-full mr-1"
+                            style={{ backgroundColor: spec.routeColor }}
+                          />
+                          {spec.plate}
+                        </span>
+                        <span
+                          data-testid={`vehicle-temp-${spec.id}`}
+                          className={`font-mono-tech text-[9.5px] font-bold px-1 rounded ${
+                            breached
+                              ? 'bg-[#DC2626] text-white'
+                              : 'bg-[#0F2942] text-[#7DD3FC]'
+                          }`}
+                        >
+                          {liveV ? `${liveV.currentTempC.toFixed(1)}°C` : '--'}
+                        </span>
+                      </div>
+                      <div className={`text-[9.5px] truncate mt-0.5 ${muted}`}>
+                        {spec.driver} · {spec.coldChainClass}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Selected Vehicle Header Card */}
             <div
               className={`p-3 rounded-xl border ${cardBg}`}
@@ -451,12 +615,12 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                       style={{ backgroundColor: selectedSpec.routeColor }}
                     />
                     <h2
-                      className="font-mono-tech text-sm font-extrabold"
+                      className="font-mono-tech text-sm font-extrabold text-[#F8FAFC]"
                       data-testid="inspector-vehicle-plate"
                     >
                       {selectedSpec.plate}
                     </h2>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0F2942] text-[#7DD3FC] border border-[#38BDF8]/40">
                       {selectedSpec.coldChainClass !== 'AMBIENT' && (
                         <SnowflakeIcon className="w-2.5 h-2.5" />
                       )}
@@ -465,7 +629,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   </div>
                   <p className={`text-[11px] mt-1 ${muted}`}>
                     {selectedSpec.model} · {t.driverLabel}:{' '}
-                    <strong className="text-current">{selectedSpec.driver}</strong>
+                    <strong className="text-[#E2E8F0]">{selectedSpec.driver}</strong>
                   </p>
                 </div>
 
@@ -473,6 +637,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onRepairCompressor(selectedSpec.id)}
+                    data-testid={`repair-btn-${selectedSpec.id}`}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-[10px] font-bold cursor-pointer shrink-0"
                   >
                     <WrenchIcon className="w-3 h-3" />
@@ -484,11 +649,13 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
               <div className={`grid grid-cols-3 gap-2 mt-2.5 pt-2.5 border-t font-mono-tech text-xs ${divider}`}>
                 <div>
                   <div className={`text-[10px] font-sans ${muted}`}>Speed</div>
-                  <div className="font-bold">{selectedLive.speedKmh.toFixed(0)} km/h</div>
+                  <div className="font-bold text-[#F8FAFC]">
+                    {selectedLive.speedKmh.toFixed(0)} km/h
+                  </div>
                 </div>
                 <div>
                   <div className={`text-[10px] font-sans ${muted}`}>{t.etaNext}</div>
-                  <div className="font-bold text-[#1D4ED8]">
+                  <div className="font-bold text-[#38BDF8]">
                     {selectedLive.nextStopEtaMin !== null
                       ? `${selectedLive.nextStopEtaMin.toFixed(0)} min`
                       : '--'}
@@ -496,7 +663,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 </div>
                 <div>
                   <div className={`text-[10px] font-sans ${muted}`}>{t.distCol}</div>
-                  <div className="font-bold">
+                  <div className="font-bold text-[#F8FAFC]">
                     {selectedRoute.totalDistanceKm.toFixed(1)} km
                   </div>
                 </div>
@@ -512,7 +679,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 {selectedLive.activeGeofenceIds.map((gid) => (
                   <span
                     key={gid}
-                    className="font-mono-tech text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4]"
+                    className="font-mono-tech text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#0A262A] text-[#5EEAD4] border border-[#14B8A6]/40"
                   >
                     {gid}
                   </span>
@@ -523,7 +690,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             {/* Live Cold-Chain Thermal Chart (Lazy-Loaded) */}
             <Suspense
               fallback={
-                <div className={`p-3 rounded-xl border h-[180px] flex items-center justify-center text-xs ${cardBg} ${muted}`}>
+                <div className={`p-3 rounded-xl border h-[160px] flex items-center justify-center text-xs ${cardBg} ${muted}`}>
                   Loading thermal telemetry...
                 </div>
               }
@@ -533,7 +700,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                 samples={selectedLive.thermalHistory}
                 currentTempC={selectedLive.currentTempC}
                 compressorFault={selectedLive.compressorFault}
-                nightMap={nightMap}
+                nightMap={true}
                 t={t}
               />
             </Suspense>
@@ -542,11 +709,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             {selectedOverride && (
               <div
                 data-testid="manual-override-banner"
-                className={`p-2.5 rounded-xl border text-xs ${
-                  nightMap
-                    ? 'bg-[#2C1E0B] border-[#B45309] text-[#FEF3C7]'
-                    : 'bg-[#FFFBEB] border-[#FCD34D] text-[#78350F]'
-                }`}
+                className="p-2.5 rounded-xl border text-xs bg-[#2C1E0B] border-[#B45309] text-[#FEF3C7]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tech text-[10px] font-extrabold uppercase tracking-wider">
@@ -575,7 +738,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                     <div className="text-[9.5px] opacity-75 font-sans">
                       {t.cvrpOptimalLabel}
                     </div>
-                    <div className="font-extrabold text-[#0D9488]" data-testid="cvrp-optimal-km">
+                    <div className="font-extrabold text-[#2DD4BF]" data-testid="cvrp-optimal-km">
                       {selectedOverride.optimalDistanceKm.toFixed(1)} km
                     </div>
                   </div>
@@ -585,8 +748,8 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                       data-testid="manual-override-delta"
                       className={`font-extrabold ${
                         selectedOverride.deltaKm > 0
-                          ? 'text-[#DC2626]'
-                          : 'text-[#0D9488]'
+                          ? 'text-[#F87171]'
+                          : 'text-[#2DD4BF]'
                       }`}
                     >
                       {selectedOverride.deltaKm >= 0 ? '+' : ''}
@@ -600,12 +763,12 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             {/* Ordered Stop Manifest with Manual Up/Down Override */}
             <div className={`rounded-xl border overflow-hidden ${cardBg}`}>
               <div className={`px-3 py-2 border-b flex items-center justify-between ${divider}`}>
-                <span className="text-[11px] font-bold">{t.stopManifest}</span>
-                <span className="font-mono-tech text-[10px] font-bold text-[#0D9488]">
+                <span className="text-[11px] font-bold text-[#E2E8F0]">{t.stopManifest}</span>
+                <span className="font-mono-tech text-[10px] font-bold text-[#2DD4BF]">
                   {selectedLive.completedStopIds.length}/{selectedRoute.stops.length}
                 </span>
               </div>
-              <div className="divide-y divide-current/10" data-testid="stop-manifest-list">
+              <div className="divide-y divide-[#1E3A5F]" data-testid="stop-manifest-list">
                 {selectedRoute.stops.map((stop, idx) => {
                   const eta = selectedRoute.etaEntries[idx];
                   const isDone = selectedLive.completedStopIds.includes(stop.id);
@@ -629,23 +792,23 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                                 ? 'bg-[#DC2626] text-white'
                                 : isDone
                                   ? 'bg-[#0D9488] text-white'
-                                  : 'bg-[#1D4ED8] text-white'
+                                  : 'bg-[#0284C7] text-white'
                             }`}
                           >
                             {idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <div className="font-bold leading-snug truncate">
+                            <div className="font-bold leading-snug truncate text-[#F8FAFC]">
                               {lang === 'vi' ? stop.customerNameVi : stop.customerName}
                             </div>
                             <div className={`text-[10px] truncate ${muted}`}>
-                              {stop.code} · {stop.district} · {stop.weightKg} kg / {stop.volumeM3} m³
+                              {stop.code} · {stop.district} · {stop.weightKg} kg / {stop.volumeM3} m3
                             </div>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          <div className="inline-flex items-center rounded border border-current/15 overflow-hidden">
+                          <div className="inline-flex items-center rounded border border-[#1E3A5F] overflow-hidden">
                             <button
                               type="button"
                               disabled={!canMoveUp}
@@ -655,8 +818,8 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                               title={t.moveStopUp}
                               className={`p-1 transition-colors ${
                                 canMoveUp
-                                  ? 'hover:bg-black/10 cursor-pointer'
-                                  : 'opacity-30 cursor-not-allowed'
+                                  ? 'hover:bg-[#1E3A5F] cursor-pointer text-[#CBD5E1]'
+                                  : 'opacity-30 cursor-not-allowed text-[#64748B]'
                               }`}
                             >
                               <ArrowUpIcon className="w-3 h-3" />
@@ -668,10 +831,10 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                               data-testid={`move-stop-down-${idx}`}
                               aria-label={t.moveStopDown}
                               title={t.moveStopDown}
-                              className={`p-1 border-l border-current/15 transition-colors ${
+                              className={`p-1 border-l border-[#1E3A5F] transition-colors ${
                                 canMoveDown
-                                  ? 'hover:bg-black/10 cursor-pointer'
-                                  : 'opacity-30 cursor-not-allowed'
+                                  ? 'hover:bg-[#1E3A5F] cursor-pointer text-[#CBD5E1]'
+                                  : 'opacity-30 cursor-not-allowed text-[#64748B]'
                               }`}
                             >
                               <ArrowDownIcon className="w-3 h-3" />
@@ -681,14 +844,14 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                           <span
                             className={`font-mono-tech text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
                               isRush
-                                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                                ? 'bg-[#3B1219] border-[#EF4444]/60 text-[#FCA5A5]'
                                 : isDone
-                                  ? 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E]'
+                                  ? 'bg-[#0A262A] border-[#14B8A6]/50 text-[#5EEAD4]'
                                   : isServicing
-                                    ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                                    ? 'bg-[#422006] border-[#F59E0B]/50 text-[#FDE68A]'
                                     : eta?.onTime
-                                      ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]'
-                                      : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                                      ? 'bg-[#0F2942] border-[#38BDF8]/40 text-[#7DD3FC]'
+                                      : 'bg-[#3B1219] border-[#EF4444]/60 text-[#FCA5A5]'
                             }`}
                           >
                             {isRush
@@ -709,7 +872,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                           {t.windowLabel}: {formatMinutesAsClock(stop.timeWindowStartMin)}–
                           {formatMinutesAsClock(stop.timeWindowEndMin)}
                         </span>
-                        <span className="font-semibold text-current">
+                        <span className="font-semibold text-[#E2E8F0]">
                           {t.etaLabel}: {eta ? formatMinutesAsClock(eta.arrivalMin) : '--:--'}
                         </span>
                       </div>
@@ -721,7 +884,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
           </>
         )}
 
-        {/* ================= TAB 3: LIVE COLD-CHAIN THERMAL EXCURSION LAB (v3.0 LAZY) ================= */}
+        {/* ================= TAB 3: LIVE COLD-CHAIN THERMAL EXCURSION LAB ================= */}
         {activeTab === 'thermal' && (
           <Suspense
             fallback={
@@ -732,9 +895,10 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
           >
             <ColdChainThermalPanel
               lang={lang}
-              nightMap={nightMap}
+              nightMap={nightMap || true}
               selectedVehiclePlate={selectedSpec.plate}
               selectedVehiclePosition={selectedLive?.position ?? state.depot.position}
+              onSyncFleetFault={onSyncFleetFault}
               onEmergencyColdDepotReroute={(depot, profileCode, rescuedUsd) => {
                 onEmergencyColdDepotReroute?.(
                   depot.name,
@@ -748,7 +912,7 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
           </Suspense>
         )}
 
-        {/* ================= TAB 4: EV ELECTRIFICATION & CARBON ESG LEDGER ================= */}
+        {/* ================= TAB 4: EV ELECTRIFICATION, ESG & EXPORTS ================= */}
         {activeTab === 'carbon' && (
           <>
             <Suspense
@@ -760,43 +924,43 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             >
               <EvCarbonTradeoffLab
                 lang={lang}
-                nightMap={nightMap}
+                nightMap={nightMap || true}
                 activeCvrpTotalKm={state.optimizedSolution.totalDistanceKm}
                 activeVehicleCount={state.optimizedSolution.activeVehicleCount}
               />
             </Suspense>
 
             <div className={`p-3 rounded-xl border ${cardBg}`}>
-              <h2 className="text-xs font-extrabold flex items-center gap-1.5 mb-2.5">
-                <LeafIcon className="w-4 h-4 text-[#0D9488]" />
+              <h2 className="text-xs font-extrabold flex items-center gap-1.5 mb-2.5 text-[#F8FAFC]">
+                <LeafIcon className="w-4 h-4 text-[#2DD4BF]" />
                 <span>{t.esgScorecard}</span>
               </h2>
               <div className="grid grid-cols-2 gap-2">
-                <div className={`p-2 rounded-lg border ${divider}`}>
+                <div className={`p-2 rounded-lg border ${divider} bg-[#081326]`}>
                   <div className={`text-[10px] ${muted}`}>{t.onTimeSla}</div>
-                  <div className="font-mono-tech text-base font-extrabold text-[#0D9488]">
+                  <div className="font-mono-tech text-base font-extrabold text-[#2DD4BF]">
                     {activeSolution.onTimePct.toFixed(1)}%
                   </div>
                 </div>
-                <div className={`p-2 rounded-lg border ${divider}`}>
+                <div className={`p-2 rounded-lg border ${divider} bg-[#081326]`}>
                   <div className={`text-[10px] ${muted}`}>{t.coldChainCompliance}</div>
                   <div
                     className={`font-mono-tech text-base font-extrabold ${
-                      coldCompliancePct < 100 ? 'text-[#DC2626]' : 'text-[#0D9488]'
+                      coldCompliancePct < 100 ? 'text-[#F87171]' : 'text-[#2DD4BF]'
                     }`}
                   >
                     {coldCompliancePct.toFixed(0)}%
                   </div>
                 </div>
-                <div className={`p-2 rounded-lg border ${divider}`}>
+                <div className={`p-2 rounded-lg border ${divider} bg-[#081326]`}>
                   <div className={`text-[10px] ${muted}`}>{t.totalDieselBurn}</div>
-                  <div className="font-mono-tech text-base font-extrabold">
+                  <div className="font-mono-tech text-base font-extrabold text-[#F8FAFC]">
                     {activeSolution.totalFuelLiters.toFixed(1)} L
                   </div>
                 </div>
-                <div className={`p-2 rounded-lg border ${divider}`}>
+                <div className={`p-2 rounded-lg border ${divider} bg-[#081326]`}>
                   <div className={`text-[10px] ${muted}`}>{t.carbonIntensity}</div>
-                  <div className="font-mono-tech text-base font-extrabold text-[#1D4ED8]">
+                  <div className="font-mono-tech text-base font-extrabold text-[#38BDF8]">
                     {carbonIntensityGPerTonKm.toFixed(1)} g/t·km
                   </div>
                 </div>
@@ -804,25 +968,19 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
             </div>
 
             {/* Annualized Fleet ROI Card */}
-            <div
-              className={`p-3 rounded-xl border ${
-                nightMap
-                  ? 'bg-[#0C2625] border-[#134E4A]'
-                  : 'bg-[#F0FDFA] border-[#99F6E4]'
-              }`}
-            >
-              <div className="text-[11px] font-bold text-[#0F766E]">
+            <div className="p-3 rounded-xl border bg-[#0A262A] border-[#14B8A6]/45">
+              <div className="text-[11px] font-bold text-[#5EEAD4]">
                 {t.annualizedSavings}
               </div>
               <div className="grid grid-cols-2 gap-3 mt-2">
                 <div>
-                  <div className="font-mono-tech text-lg font-extrabold text-[#0D9488]">
+                  <div className="font-mono-tech text-lg font-extrabold text-[#2DD4BF]">
                     ${annualUsdSaved.toLocaleString()}
                   </div>
                   <div className={`text-[10px] ${muted}`}>OpEx + Fuel / Yr</div>
                 </div>
                 <div>
-                  <div className="font-mono-tech text-lg font-extrabold text-[#0D9488]">
+                  <div className="font-mono-tech text-lg font-extrabold text-[#2DD4BF]">
                     {annualTonsCo2Saved.toFixed(1)} t
                   </div>
                   <div className={`text-[10px] ${muted}`}>CO2e Avoided / Yr</div>
@@ -831,65 +989,77 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
               <p className={`text-[10px] mt-1.5 ${muted}`}>{t.annualizedNote}</p>
             </div>
 
-            {/* Export Controls */}
+            {/* Export Controls (RFC 7946 GeoJSON + UTF-8 BOM CSV + ERP JSON + A4 Manifest) */}
             <div className={`p-3 rounded-xl border space-y-2 ${cardBg}`}>
-              <div className="text-[11px] font-bold">{t.exportControls}</div>
+              <div className="text-[11px] font-bold text-[#E2E8F0]">{t.exportControls}</div>
+
+              <button
+                type="button"
+                onClick={onExportGeoJson}
+                data-testid="panel-export-geojson-btn"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg border bg-[#081326] border-[#38BDF8]/50 hover:border-[#38BDF8] text-left transition-colors cursor-pointer"
+              >
+                <div>
+                  <div className="text-xs font-bold text-[#7DD3FC]">
+                    {lang === 'vi' ? 'Xuất RFC 7946 GeoJSON' : 'Export RFC 7946 GeoJSON'}
+                  </div>
+                  <div className={`text-[10px] ${muted}`}>
+                    {lang === 'vi'
+                      ? 'Tuyến CVRP, ranh giới ngập & hành lang drone 3D'
+                      : 'CVRP routes, flood zones, geofences & 3D drone corridors'}
+                  </div>
+                </div>
+                <FileCodeIcon className="w-4 h-4 text-[#38BDF8]" />
+              </button>
+
               <button
                 type="button"
                 onClick={onExportCsv}
                 data-testid="panel-export-csv-btn"
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                  nightMap
-                    ? 'bg-[#0F172A] border-[#334155] hover:border-[#0D9488]'
-                    : 'bg-white border-[#CBD5E1] hover:border-[#0D9488]'
-                }`}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg border bg-[#081326] border-[#1E3A5F] hover:border-[#2DD4BF] text-left transition-colors cursor-pointer"
               >
                 <div>
-                  <div className="text-xs font-bold">{t.exportCsv}</div>
+                  <div className="text-xs font-bold text-[#F8FAFC]">{t.exportCsv}</div>
                   <div className={`text-[10px] ${muted}`}>{t.csvDesc}</div>
                 </div>
-                <DownloadIcon className="w-4 h-4 text-[#0D9488]" />
+                <DownloadIcon className="w-4 h-4 text-[#2DD4BF]" />
               </button>
 
               <button
                 type="button"
                 onClick={onExportJson}
                 data-testid="panel-export-json-btn"
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                  nightMap
-                    ? 'bg-[#0F172A] border-[#334155] hover:border-[#1D4ED8]'
-                    : 'bg-white border-[#CBD5E1] hover:border-[#1D4ED8]'
-                }`}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg border bg-[#081326] border-[#1E3A5F] hover:border-[#38BDF8] text-left transition-colors cursor-pointer"
               >
                 <div>
-                  <div className="text-xs font-bold">{t.exportJson}</div>
+                  <div className="text-xs font-bold text-[#F8FAFC]">{t.exportJson}</div>
                   <div className={`text-[10px] ${muted}`}>{t.jsonDesc}</div>
                 </div>
-                <FileCodeIcon className="w-4 h-4 text-[#1D4ED8]" />
+                <FileCodeIcon className="w-4 h-4 text-[#38BDF8]" />
               </button>
 
               <button
                 type="button"
                 onClick={onOpenPrintPreview}
                 data-testid="panel-print-a4-btn"
-                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-left transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-left transition-colors cursor-pointer"
               >
                 <div>
                   <div className="text-xs font-bold">{t.printManifest}</div>
-                  <div className="text-[10px] text-[#94A3B8]">{t.a4Desc}</div>
+                  <div className="text-[10px] text-[#CCFBF1]">{t.a4Desc}</div>
                 </div>
-                <PrinterIcon className="w-4 h-4 text-[#2DD4BF]" />
+                <PrinterIcon className="w-4 h-4 text-white" />
               </button>
             </div>
 
             {/* Live Geofence Entry/Exit Event Stream */}
             <div className={`p-3 rounded-xl border ${cardBg}`}>
               <div className="flex items-center justify-between mb-2">
-                <div className="text-[11px] font-bold flex items-center gap-1.5">
-                  <RadarIcon className="w-3.5 h-3.5 text-[#0284C7]" />
+                <div className="text-[11px] font-bold flex items-center gap-1.5 text-[#E2E8F0]">
+                  <RadarIcon className="w-3.5 h-3.5 text-[#38BDF8]" />
                   <span>{t.geofenceLiveStream}</span>
                 </div>
-                <span className="font-mono-tech text-[10px] font-bold text-[#0284C7]">
+                <span className="font-mono-tech text-[10px] font-bold text-[#38BDF8]">
                   {displayGeofenceLog.length}
                 </span>
               </div>
@@ -906,13 +1076,13 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
                         <span
                           className={`font-mono-tech text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${
                             evt.eventType === 'ENTER'
-                              ? 'bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4]'
-                              : 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                              ? 'bg-[#0A262A] text-[#5EEAD4] border border-[#14B8A6]/40'
+                              : 'bg-[#422006] text-[#FDE68A] border border-[#F59E0B]/40'
                           }`}
                         >
                           {evt.eventType === 'ENTER' ? t.eventEnter : t.eventExit}
                         </span>
-                        <span className="font-mono-tech font-bold truncate">
+                        <span className="font-mono-tech font-bold truncate text-[#F8FAFC]">
                           {evt.vehiclePlate}
                         </span>
                         <span className={`font-mono-tech truncate ${muted}`}>
@@ -930,14 +1100,14 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
 
             {/* Live Dispatch Audit Log */}
             <div className={`p-3 rounded-xl border ${cardBg}`}>
-              <div className="text-[11px] font-bold mb-2">{t.dispatchAuditLog}</div>
+              <div className="text-[11px] font-bold mb-2 text-[#E2E8F0]">{t.dispatchAuditLog}</div>
               <div className="space-y-1.5 max-h-48 overflow-y-auto fp-scroll">
                 {state.eventLog.map((evt) => (
                   <div
                     key={evt.id}
                     className={`text-[10px] pb-1.5 border-b last:border-b-0 ${divider}`}
                   >
-                    <span className="font-mono-tech font-bold text-[#0D9488] mr-1.5">
+                    <span className="font-mono-tech font-bold text-[#2DD4BF] mr-1.5">
                       {formatMinutesAsClock(state.dispatchStartMin + evt.simTimeSec / 60)}
                     </span>
                     <span className={muted}>
@@ -953,3 +1123,5 @@ export const RightControlPanel: React.FC<RightControlPanelProps> = ({
     </div>
   );
 };
+
+export default RightControlPanel;

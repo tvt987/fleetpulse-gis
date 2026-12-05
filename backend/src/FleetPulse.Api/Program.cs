@@ -238,6 +238,34 @@ app.MapPost("/api/v1/fleet/electrification-roi", (FleetElectrificationRoiRequest
     return Results.Ok(roi);
 });
 
+app.MapPost("/api/v1/urban/reroute", (UrbanRerouteRequest? request) =>
+{
+    if (request is null)
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["request"] = ["Urban reroute request payload is required."],
+        });
+    }
+
+    if (string.IsNullOrWhiteSpace(request.StartNodeId) || string.IsNullOrWhiteSpace(request.GoalNodeId))
+    {
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["nodes"] = ["Both StartNodeId and GoalNodeId are required."],
+        });
+    }
+
+    var (nodes, edges) = UrbanHazardRouter.BuildUrbanRoadNetwork();
+    var response = UrbanHazardRouter.FindHazardAwarePath(
+        nodes,
+        edges,
+        request.StartNodeId,
+        request.GoalNodeId,
+        request.Hazards ?? []);
+    return Results.Ok(response);
+});
+
 app.Run();
 
 public partial class Program;
