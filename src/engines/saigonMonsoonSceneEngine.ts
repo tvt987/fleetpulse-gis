@@ -865,7 +865,7 @@ export class SaigonMonsoonSceneController {
       hasRaycast: true,
       enablePostBloomOnHighGpu: true,
       bloomOptions: { strength: 0.24, radius: 0.42, threshold: 1.08 },
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
 
     const reg = this.runtime.registry;
