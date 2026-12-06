@@ -12,6 +12,9 @@ import {
   urbanXZToLatLng,
   type UrbanTwinState,
 } from './urbanDroneTwinEngine';
+import { formatMinutesAsClock } from './timeFormat';
+
+export { formatMinutesAsClock };
 
 export const UTF8_BOM = '\uFEFF';
 
@@ -41,16 +44,6 @@ export function sanitizeCsvCell(
   }
 
   return text;
-}
-
-/**
- * Formats minutes since midnight into 24h HH:MM string (e.g., 495 -> "08:15").
- */
-export function formatMinutesAsClock(totalMinutes: number): string {
-  const normalized = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
-  const hrs = Math.floor(normalized / 60);
-  const mins = normalized % 60;
-  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
 }
 
 /**

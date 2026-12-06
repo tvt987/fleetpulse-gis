@@ -1,4 +1,13 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   SaigonMonsoonSceneController,
   type TwinCameraMode,
@@ -9,12 +18,27 @@ import {
   getFleetActivityPhaseSpec,
   type FleetActivityPhaseId,
 } from '../engines/fleetActivityDirector';
-import type { MonsoonWeatherPreset } from '../graphics/saigonMonsoonAtmosphere';
+import {
+  FleetAudioFoley,
+  type DispatchChimeKind,
+  type FleetAudioSnapshot,
+} from '../engines/fleetAudioFoley';
+import {
+  FLEET_TOUR_WAYPOINTS,
+  createFleetTourState,
+  getFleetTourWaypoint,
+  type FleetTourState,
+} from '../engines/fleetTourEngine';
+import {
+  evaluateMonsoonAtmosphere,
+  type MonsoonWeatherPreset,
+} from '../graphics/saigonMonsoonAtmosphere';
 import type { ProjectedCalloutPin } from '../graphics';
 import {
   addHazardToUrbanTwin,
   applyMonsoonStormPreset,
   clearAllHazards,
+  createInitialUrbanTwin,
   insertUrgentStopIntoUrbanTwin,
   urbanXZToLatLng,
   type UrbanHazardKind,
@@ -32,6 +56,7 @@ import type { Translations } from '../i18n/translations';
 import {
   AlertTriangleIcon,
   CloudStormIcon,
+  CompassTourIcon,
   CrosshairIcon,
   DroneIcon,
   LayersIcon,
@@ -42,6 +67,8 @@ import {
   ThermometerIcon,
   TruckIcon,
   VideoCamIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
   XIcon,
   ZapIcon,
 } from './Icons';
@@ -56,8 +83,9 @@ export interface UrbanCityTwin3DProps {
   simState: FleetSimulationState;
   displayVehicles: Readonly<Record<string, VehicleTelemetryState>>;
   displayGeofenceLog: readonly GeofenceEvent[];
-  twinState: UrbanTwinState;
-  onChangeTwinState: React.Dispatch<React.SetStateAction<UrbanTwinState>>;
+  twinResetToken: number;
+  docsOpen: boolean;
+  onTwinStateSync?: (next: UrbanTwinState) => void;
   t: Translations;
   lang: LanguageCode;
   selectedVehicleId: string | null;
@@ -88,8 +116,9 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
   simState,
   displayVehicles,
   displayGeofenceLog,
-  twinState,
-  onChangeTwinState,
+  twinResetToken,
+  docsOpen,
+  onTwinStateSync,
   t,
   lang,
   selectedVehicleId,
@@ -106,8 +135,11 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<SaigonMonsoonSceneController | null>(null);
+  const audioFoleyRef = useRef<FleetAudioFoley | null>(null);
   const fpsPillRef = useRef<HTMLSpanElement | null>(null);
+  const lastResetTokenRef = useRef<number>(twinResetToken);
 
+  const [twinState, setTwinState] = useState<UrbanTwinState>(() => createInitialUrbanTwin());
   const [activeTool, setActiveTool] = useState<TwinClickTool>('DROP_FLOOD');
   const [cameraMode, setCameraMode] = useState<TwinCameraMode>('ISOMETRIC');
   const [weatherPreset, setWeatherPreset] = useState<MonsoonWeatherPreset>('MONSOON_SQUALL');
@@ -129,6 +161,14 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
   });
   const [activityPhase, setActivityPhase] = useState<FleetActivityPhaseId>('PEAK_DISPATCH');
   const [activityAutoCycle, setActivityAutoCycle] = useState<boolean>(true);
+  const [tourState, setTourState] = useState<FleetTourState>(() => createFleetTourState(false));
+  const [audioSnap, setAudioSnap] = useState<FleetAudioSnapshot>({
+    supported: true,
+    enabled: false,
+    paused: false,
+    audible: false,
+    rainIntensity: 0.85,
+  });
 
   const activeToolRef = useRef<TwinClickTool>(activeTool);
   useEffect(() => {
@@ -137,12 +177,50 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
 
   const onAddCustomStopRef = useRef(onAddCustomStop);
   const onSelectVehicleRef = useRef(onSelectVehicle);
-  const onChangeTwinStateRef = useRef(onChangeTwinState);
   useEffect(() => {
     onAddCustomStopRef.current = onAddCustomStop;
     onSelectVehicleRef.current = onSelectVehicle;
-    onChangeTwinStateRef.current = onChangeTwinState;
-  }, [onAddCustomStop, onSelectVehicle, onChangeTwinState]);
+  }, [onAddCustomStop, onSelectVehicle]);
+
+  useEffect(() => {
+    onTwinStateSync?.(twinState);
+  }, [twinState, onTwinStateSync]);
+
+  useEffect(() => {
+    if (twinResetToken === lastResetTokenRef.current) return;
+    lastResetTokenRef.current = twinResetToken;
+    startTransition(() => {
+      setTwinState(createInitialUrbanTwin());
+    });
+  }, [twinResetToken]);
+
+  // Mount Opt-In Procedural Web Audio Foley (strictly muted by default until user clicks Sound: ON)
+  useEffect(() => {
+    const foley = new FleetAudioFoley({
+      initialRainIntensity: 0.85,
+      onStateChange: setAudioSnap,
+    });
+    audioFoleyRef.current = foley;
+    setAudioSnap(foley.getSnapshot());
+
+    const handleExternalCue = (ev: Event) => {
+      const kind = (ev as CustomEvent<{ kind?: DispatchChimeKind }>).detail?.kind;
+      if (kind) {
+        foley.triggerDispatchChime(kind);
+      }
+    };
+    window.addEventListener('fleetpulse:audio-cue', handleExternalCue);
+
+    return () => {
+      window.removeEventListener('fleetpulse:audio-cue', handleExternalCue);
+      foley.dispose();
+      audioFoleyRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    audioFoleyRef.current?.setExternalPaused(docsOpen);
+  }, [docsOpen]);
 
   // Mount persistent Wave 11 AAA 3D Saigon Monsoon Stage ONCE
   useEffect(() => {
@@ -165,27 +243,33 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
           if (tool === 'DROP_FLOOD' || tool === 'DROP_JAM') {
             const hazardKind: UrbanHazardKind =
               tool === 'DROP_FLOOD' ? 'FLOOD_ZONE' : 'TRAFFIC_JAM';
-            onChangeTwinStateRef.current((prev) =>
-              addHazardToUrbanTwin(prev, { x: gx, z: gz, kind: hazardKind }),
-            );
-          } else if (tool === 'ADD_URGENT_STOP') {
-            onChangeTwinStateRef.current((prev) => {
-              const { state: next, insertedStop } = insertUrgentStopIntoUrbanTwin(prev, {
-                x: gx,
-                z: gz,
-                coldChainClass: 'CHILLED',
-              });
-              const ll = urbanXZToLatLng({ x: insertedStop.x, z: insertedStop.z });
-              onAddCustomStopRef.current({
-                position: ll,
-                weightKg: 340,
-                coldChainClass: 'CHILLED',
-                customerName: insertedStop.name,
-                customerNameVi: insertedStop.name,
-                district: insertedStop.district,
-              });
-              return next;
+            startTransition(() => {
+              setTwinState((prev) =>
+                addHazardToUrbanTwin(prev, { x: gx, z: gz, kind: hazardKind }),
+              );
             });
+            audioFoleyRef.current?.triggerDispatchChime('FLOOD_DETOUR');
+          } else if (tool === 'ADD_URGENT_STOP') {
+            startTransition(() => {
+              setTwinState((prev) => {
+                const { state: next, insertedStop } = insertUrgentStopIntoUrbanTwin(prev, {
+                  x: gx,
+                  z: gz,
+                  coldChainClass: 'CHILLED',
+                });
+                const ll = urbanXZToLatLng({ x: insertedStop.x, z: insertedStop.z });
+                onAddCustomStopRef.current({
+                  position: ll,
+                  weightKg: 340,
+                  coldChainClass: 'CHILLED',
+                  customerName: insertedStop.name,
+                  customerNameVi: insertedStop.name,
+                  district: insertedStop.district,
+                });
+                return next;
+              });
+            });
+            audioFoleyRef.current?.triggerDispatchChime('OPTIMIZE');
           }
         },
         onHoverChanged: () => {
@@ -194,6 +278,12 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
         onActivityStateChanged: (nextActivity) => {
           setActivityPhase(nextActivity.activePhase);
           setActivityAutoCycle(nextActivity.autoCycle);
+        },
+        onTourStateChanged: (nextTour, stopChanged) => {
+          setTourState(nextTour);
+          if (nextTour.active && stopChanged) {
+            audioFoleyRef.current?.triggerDispatchChime('TOUR_STOP');
+          }
         },
         onTelemetryTick: ({ fps, frameTimeMs, altitudeM, headingDeg, calloutPins: pins }) => {
           if (fpsPillRef.current) {
@@ -244,7 +334,9 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
 
   useEffect(() => {
     controllerRef.current?.setWeatherPreset(weatherPreset);
-  }, [weatherPreset]);
+    const rainIntensity = evaluateMonsoonAtmosphere(weatherPreset, shiftProgressPct).rainIntensity;
+    audioFoleyRef.current?.setRainIntensity(rainIntensity);
+  }, [weatherPreset, shiftProgressPct]);
 
   useEffect(() => {
     controllerRef.current?.setShiftProgressPct(shiftProgressPct);
@@ -293,22 +385,34 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
   }, [handleResetCamera]);
 
   const handleSimulateMonsoon = useCallback(() => {
-    onChangeTwinState((prev) => applyMonsoonStormPreset(prev));
-    setOverlays((prev) => ({ ...prev, floodInundation: true }));
-  }, [onChangeTwinState]);
+    startTransition(() => {
+      setTwinState((prev) => applyMonsoonStormPreset(prev));
+      setOverlays((prev) => ({ ...prev, floodInundation: true }));
+    });
+    audioFoleyRef.current?.triggerDispatchChime('FLOOD_DETOUR');
+  }, []);
 
   const handleClearHazards = useCallback(() => {
-    onChangeTwinState((prev) => clearAllHazards(prev));
-  }, [onChangeTwinState]);
+    startTransition(() => {
+      setTwinState((prev) => clearAllHazards(prev));
+    });
+  }, []);
 
   const toggleOverlay = useCallback((key: keyof TwinOverlayLayers) => {
-    setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+    startTransition(() => {
+      setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+    });
   }, []);
 
   const handleSelectActivityPhase = useCallback((phaseId: FleetActivityPhaseId) => {
     setActivityPhase(phaseId);
     setActivityAutoCycle(false);
     controllerRef.current?.setActivityPhase(phaseId);
+    if (phaseId === 'MONSOON_REROUTE') {
+      audioFoleyRef.current?.triggerDispatchChime('FLOOD_DETOUR');
+    } else {
+      audioFoleyRef.current?.triggerDispatchChime('OPTIMIZE');
+    }
     if (cameraMode === 'GIS_SYNC') {
       setCameraMode('ISOMETRIC');
     }
@@ -318,6 +422,36 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
     controllerRef.current?.toggleActivityAutoCycle();
     setActivityAutoCycle((prev) => !prev);
   }, []);
+
+  const handleToggleTour = useCallback(() => {
+    setCameraMode('ISOMETRIC');
+    const next = controllerRef.current?.toggleTour();
+    if (next) {
+      setTourState(next);
+    } else {
+      setTourState((prev) => ({ ...prev, active: !prev.active }));
+    }
+  }, []);
+
+  const handleJumpTourStop = useCallback((stopIdx: number) => {
+    setCameraMode('ISOMETRIC');
+    const next = controllerRef.current?.jumpToTourStop(stopIdx);
+    if (next) {
+      setTourState(next);
+    }
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    const snap = audioFoleyRef.current?.toggle();
+    if (snap) {
+      setAudioSnap(snap);
+    }
+  }, []);
+
+  const activeTourWaypoint = useMemo(
+    () => getFleetTourWaypoint(tourState.currentIndex),
+    [tourState.currentIndex],
+  );
 
   const activePhaseSpec = useMemo(
     () => getFleetActivityPhaseSpec(activityPhase),
@@ -596,7 +730,7 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
               <button
                 key={wp.id}
                 type="button"
-                onClick={() => setWeatherPreset(wp.id)}
+                onClick={() => startTransition(() => setWeatherPreset(wp.id))}
                 data-testid={`weather-${wp.id.toLowerCase()}`}
                 className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                   weatherPreset === wp.id
@@ -753,43 +887,152 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
         </div>
       )}
 
+      {/* GUIDED CINEMATIC TOUR BANNER (Visible only when Tour is ON, zero clutter in default view) */}
+      {tourState.active && !activeTargetHud && (
+        <div
+          data-testid="guided-tour-banner"
+          className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 w-[min(94%,470px)] rounded-xl bg-[#071224]/95 border border-[#38BDF8]/75 shadow-2xl px-3 py-2 text-[#F8FAFC]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono-tech text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-[#0F2942] text-[#7DD3FC] whitespace-nowrap shrink-0">
+              {lang === 'vi' ? activeTourWaypoint.badgeVi : activeTourWaypoint.badgeEn}
+            </span>
+            <div className="flex items-center gap-1">
+              {FLEET_TOUR_WAYPOINTS.map((wp) => {
+                const isCurrent = wp.index === activeTourWaypoint.index;
+                return (
+                  <button
+                    key={wp.id}
+                    type="button"
+                    onClick={() => handleJumpTourStop(wp.index)}
+                    data-testid={`tour-stop-${wp.index}`}
+                    aria-label={lang === 'vi' ? wp.labelVi : wp.labelEn}
+                    className={`w-5 h-5 rounded font-mono-tech text-[9.5px] font-extrabold cursor-pointer transition-colors ${
+                      isCurrent
+                        ? 'bg-[#38BDF8] text-[#04101F]'
+                        : 'bg-[#0F2942] text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {wp.index + 1}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={handleToggleTour}
+                data-testid="guided-tour-stop-btn"
+                aria-label={lang === 'vi' ? 'Dừng tham quan' : 'Stop guided tour'}
+                className="ml-1 px-1.5 py-0.5 rounded border border-[#334155] text-[9.5px] font-bold text-[#CBD5E1] hover:border-[#F87171] hover:text-white cursor-pointer"
+              >
+                {lang === 'vi' ? 'Dừng' : 'Stop'}
+              </button>
+            </div>
+          </div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#F8FAFC] truncate">
+              {lang === 'vi' ? activeTourWaypoint.labelVi : activeTourWaypoint.labelEn}
+            </span>
+          </div>
+          <p className="text-[10px] text-[#CBD5E1] truncate mt-0.5">
+            {lang === 'vi' ? activeTourWaypoint.subtitleVi : activeTourWaypoint.subtitleEn}
+          </p>
+        </div>
+      )}
+
       {/* BOTTOM FLOATING CAMERA & FLEET LOCK DOCK */}
       <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
-        {/* Camera Mode Presets */}
-        <div
-          data-testid="camera-mode-bar"
-          className="pointer-events-auto inline-flex items-center gap-0.5 p-1 rounded-lg bg-[#071224]/92 border border-[#334155]/90 shadow-lg"
-        >
-          <VideoCamIcon className="w-3 h-3 text-[#7DD3FC] mx-1 hidden sm:block shrink-0" />
-          {(
-            [
-              ['ISOMETRIC', lang === 'vi' ? 'Toàn Cảnh' : 'Monsoon Iso'],
-              ['DRONE_FOLLOW', lang === 'vi' ? 'Drone Cam' : 'Drone Cam'],
-              ['STREET_CHASE', lang === 'vi' ? 'Theo Xe' : 'Reefer Chase'],
-              ['GIS_SYNC', lang === 'vi' ? '2D GIS' : '2D GIS Sync'],
-            ] as const
-          ).map(([modeKey, label]) => (
+        {/* Camera Mode Presets + Guided Tour & Procedural Sound Foley Pills */}
+        <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1.5 max-w-full">
+          <div
+            data-testid="camera-mode-bar"
+            className="inline-flex items-center gap-0.5 p-1 rounded-lg bg-[#071224]/92 border border-[#334155]/90 shadow-lg max-w-full overflow-x-auto"
+          >
+            <VideoCamIcon className="w-3 h-3 text-[#7DD3FC] mx-1 hidden sm:block shrink-0" />
+            {(
+              [
+                ['ISOMETRIC', lang === 'vi' ? 'Toàn Cảnh' : 'Monsoon Iso'],
+                ['DRONE_FOLLOW', lang === 'vi' ? 'Drone Cam' : 'Drone Cam'],
+                ['STREET_CHASE', lang === 'vi' ? 'Theo Xe' : 'Reefer Chase'],
+                ['GIS_SYNC', lang === 'vi' ? '2D GIS' : '2D GIS Sync'],
+              ] as const
+            ).map(([modeKey, label]) => (
+              <button
+                key={modeKey}
+                type="button"
+                onClick={() => {
+                  if (modeKey === 'DRONE_FOLLOW' && followedUnit.kind !== 'DRONE') {
+                    setFollowedUnit({ kind: 'DRONE', id: 'DRN-01' });
+                  } else if (modeKey === 'STREET_CHASE' && followedUnit.kind !== 'VAN') {
+                    setFollowedUnit({ kind: 'VAN', id: 'VEH-F01' });
+                  }
+                  setCameraMode(modeKey);
+                }}
+                data-testid={`cam-mode-${modeKey.toLowerCase()}`}
+                className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                  cameraMode === modeKey && !tourState.active
+                    ? 'bg-[#0EA5E9] text-[#04101F]'
+                    : 'text-[#E2E8F0] hover:bg-[#1E293B]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            data-testid="stage-tour-audio-bar"
+            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#071224]/92 border border-[#334155]/90 shadow-lg"
+          >
             <button
-              key={modeKey}
               type="button"
-              onClick={() => {
-                if (modeKey === 'DRONE_FOLLOW' && followedUnit.kind !== 'DRONE') {
-                  setFollowedUnit({ kind: 'DRONE', id: 'DRN-01' });
-                } else if (modeKey === 'STREET_CHASE' && followedUnit.kind !== 'VAN') {
-                  setFollowedUnit({ kind: 'VAN', id: 'VEH-F01' });
-                }
-                setCameraMode(modeKey);
-              }}
-              data-testid={`cam-mode-${modeKey.toLowerCase()}`}
-              className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                cameraMode === modeKey
-                  ? 'bg-[#0EA5E9] text-[#04101F]'
+              onClick={handleToggleTour}
+              aria-pressed={tourState.active}
+              data-testid="guided-tour-btn"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-extrabold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                tourState.active
+                  ? 'bg-[#38BDF8] text-[#04101F]'
                   : 'text-[#E2E8F0] hover:bg-[#1E293B]'
               }`}
             >
-              {label}
+              <CompassTourIcon className="w-3 h-3 shrink-0" />
+              <span>
+                {tourState.active
+                  ? lang === 'vi'
+                    ? `Tham Quan ${activeTourWaypoint.index + 1}/4`
+                    : `Tour ${activeTourWaypoint.index + 1}/4`
+                  : lang === 'vi'
+                    ? 'Tham Quan'
+                    : 'Tour'}
+              </span>
             </button>
-          ))}
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-pressed={audioSnap.enabled}
+              data-testid="sound-foley-btn"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono-tech text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+                audioSnap.enabled
+                  ? 'bg-[#064E3B] border-[#10B981]/70 text-[#6EE7B7]'
+                  : 'bg-[#0B1B33] border-[#334155] text-[#CBD5E1] hover:border-[#38BDF8] hover:text-white'
+              }`}
+            >
+              {audioSnap.enabled ? (
+                <VolumeOnIcon className="w-3 h-3 shrink-0 text-[#34D399]" />
+              ) : (
+                <VolumeOffIcon className="w-3 h-3 shrink-0 text-[#94A3B8]" />
+              )}
+              <span>
+                {audioSnap.enabled
+                  ? lang === 'vi'
+                    ? 'Âm Thanh: BẬT'
+                    : 'Sound: ON'
+                  : lang === 'vi'
+                    ? 'Âm Thanh: TẮT'
+                    : 'Sound: OFF'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Clickable Drone/Van Quick-Lock + Throttled FPS Pill */}

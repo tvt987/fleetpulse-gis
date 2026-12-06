@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
+import { formatMinutesAsClock } from '../engines/timeFormat';
 import { getActiveSolution } from '../engines/fleetTelemetryEngine';
 import type {
   ActiveRouteView,

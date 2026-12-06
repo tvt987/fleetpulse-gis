@@ -1,9 +1,12 @@
 import React, {
   Suspense,
   lazy,
+  startTransition,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -26,12 +29,6 @@ import {
 } from './data/corridorData';
 import { resolveFleetApiMode, type FleetApiMode } from './engines/apiClient';
 import {
-  buildA4ManifestData,
-  generateDispatchCsv,
-  generateDispatchGeoJson,
-  generateDispatchJson,
-} from './engines/dispatchExportEngine';
-import {
   acknowledgeAlert,
   addCustomStopAndReoptimize,
   createInitialSimulationState,
@@ -51,10 +48,7 @@ import {
   computeShiftPlaybackSnapshot,
   shiftMinuteToProgressPct,
 } from './engines/shiftPlaybackEngine';
-import {
-  createInitialUrbanTwin,
-  type UrbanTwinState,
-} from './engines/urbanDroneTwinEngine';
+import type { UrbanTwinState } from './engines/urbanDroneTwinEngine';
 import type {
   ActiveRouteView,
   CustomStopInput,
@@ -117,9 +111,8 @@ export const App: React.FC = () => {
   const [simState, setSimState] = useState<FleetSimulationState>(() =>
     buildFreshSimulation(),
   );
-  const [twinState, setTwinState] = useState<UrbanTwinState>(() =>
-    createInitialUrbanTwin(),
-  );
+  const twinStateRef = useRef<UrbanTwinState | null>(null);
+  const [twinResetToken, setTwinResetToken] = useState(0);
   const [lang, setLang] = useState<LanguageCode>('en');
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<RightPanelTab>('optimizer');
@@ -179,6 +172,14 @@ export const App: React.FC = () => {
     ? playbackSnapshot.geofenceEventsUpToTime
     : simState.geofenceLog;
 
+  const deferredSimState = useDeferredValue(simState);
+  const deferredDisplayVehicles = useDeferredValue(displayVehicles);
+  const deferredGeofenceLog = useDeferredValue(displayGeofenceLog);
+
+  const handleTwinStateSync = useCallback((next: UrbanTwinState) => {
+    twinStateRef.current = next;
+  }, []);
+
   const liveMetrics = useMemo(() => {
     const activeSol = getActiveSolution(simState);
     let completed = 0;
@@ -209,18 +210,27 @@ export const App: React.FC = () => {
   );
 
   const handleSelectVehicle = useCallback((vehicleId: string) => {
-    setSelectedVehicleId(vehicleId);
-    setRightCollapsed(false);
-    setRightTab('manifest');
+    startTransition(() => {
+      setSelectedVehicleId(vehicleId);
+      setRightCollapsed(false);
+      setRightTab('manifest');
+    });
   }, []);
 
   const handleOptimizeRoutes = useCallback(() => {
-    setSimState((prev) => runFleetOptimization(prev));
-    setRightTab('optimizer');
+    startTransition(() => {
+      setSimState((prev) => runFleetOptimization(prev));
+      setRightTab('optimizer');
+    });
+    window.dispatchEvent(
+      new CustomEvent('fleetpulse:audio-cue', { detail: { kind: 'OPTIMIZE' } }),
+    );
   }, []);
 
   const handleSwitchRouteView = useCallback((view: ActiveRouteView) => {
-    setSimState((prev) => setActiveRouteView(prev, view));
+    startTransition(() => {
+      setSimState((prev) => setActiveRouteView(prev, view));
+    });
   }, []);
 
   const handleToggleRun = useCallback(() => {
@@ -238,37 +248,53 @@ export const App: React.FC = () => {
   }, []);
 
   const handleToggleCongestion = useCallback(() => {
-    setSimState((prev) => toggleThuThiemCongestion(prev));
+    startTransition(() => {
+      setSimState((prev) => toggleThuThiemCongestion(prev));
+    });
+    window.dispatchEvent(
+      new CustomEvent('fleetpulse:audio-cue', { detail: { kind: 'FLOOD_DETOUR' } }),
+    );
   }, []);
 
   const handleInjectFault = useCallback(() => {
-    setSimState((prev) => injectReeferCompressorFault(prev, 'VEH-F01'));
-    setSelectedVehicleId('VEH-F01');
-    setLabFaultActive(true);
+    startTransition(() => {
+      setSimState((prev) => injectReeferCompressorFault(prev, 'VEH-F01'));
+      setSelectedVehicleId('VEH-F01');
+      setLabFaultActive(true);
+    });
   }, []);
 
   const handleSyncFleetFault = useCallback((faultActive: boolean) => {
-    setLabFaultActive(faultActive);
-    if (faultActive) {
-      setSimState((prev) => injectReeferCompressorFault(prev, 'VEH-F01'));
-    } else {
-      setSimState((prev) => repairReeferCompressor(prev, 'VEH-F01'));
-    }
+    startTransition(() => {
+      setLabFaultActive(faultActive);
+      if (faultActive) {
+        setSimState((prev) => injectReeferCompressorFault(prev, 'VEH-F01'));
+      } else {
+        setSimState((prev) => repairReeferCompressor(prev, 'VEH-F01'));
+      }
+    });
   }, []);
 
   const handleInjectRushOrder = useCallback(() => {
-    setSimState((prev) => injectRushOrder(prev, URGENT_RUSH_ORDER));
+    startTransition(() => {
+      setSimState((prev) => injectRushOrder(prev, URGENT_RUSH_ORDER));
+    });
+    window.dispatchEvent(
+      new CustomEvent('fleetpulse:audio-cue', { detail: { kind: 'OPTIMIZE' } }),
+    );
   }, []);
 
   const handleResetShift = useCallback(() => {
-    setSimState(buildFreshSimulation());
-    setTwinState(createInitialUrbanTwin());
-    setSelectedVehicleId(null);
-    setPlaybackPct(null);
-    setPlaybackPlaying(false);
-    setDeltaDismissedId(null);
-    setLabFaultActive(false);
-    setRightTab('optimizer');
+    startTransition(() => {
+      setSimState(buildFreshSimulation());
+      setTwinResetToken((tok) => tok + 1);
+      setSelectedVehicleId(null);
+      setPlaybackPct(null);
+      setPlaybackPlaying(false);
+      setDeltaDismissedId(null);
+      setLabFaultActive(false);
+      setRightTab('optimizer');
+    });
   }, []);
 
   const handleAckAlert = useCallback((alertId: string) => {
@@ -306,35 +332,45 @@ export const App: React.FC = () => {
   );
 
   const handleAddCustomStop = useCallback((input: CustomStopInput) => {
-    setDeltaDismissedId(null);
-    setSimState((prev) => addCustomStopAndReoptimize(prev, input));
+    startTransition(() => {
+      setDeltaDismissedId(null);
+      setSimState((prev) => addCustomStopAndReoptimize(prev, input));
+    });
   }, []);
 
   const handleChangeGeofenceRadius = useCallback(
     (geofenceId: string, radiusKm: number) => {
-      setSimState((prev) =>
-        updateGeofenceRadiusOnState(prev, geofenceId, radiusKm),
-      );
+      startTransition(() => {
+        setSimState((prev) =>
+          updateGeofenceRadiusOnState(prev, geofenceId, radiusKm),
+        );
+      });
     },
     [],
   );
 
   const handleReorderStop = useCallback(
     (vehicleId: string, fromIndex: number, toIndex: number) => {
-      setSimState((prev) =>
-        reorderVehicleStopOnState(prev, vehicleId, fromIndex, toIndex),
-      );
+      startTransition(() => {
+        setSimState((prev) =>
+          reorderVehicleStopOnState(prev, vehicleId, fromIndex, toIndex),
+        );
+      });
     },
     [],
   );
 
   const handleRestoreOptimal = useCallback((vehicleId: string) => {
-    setSimState((prev) => restoreVehicleOptimalOrder(prev, vehicleId));
+    startTransition(() => {
+      setSimState((prev) => restoreVehicleOptimalOrder(prev, vehicleId));
+    });
   }, []);
 
   const handleScrubChange = useCallback((pct: number) => {
     setPlaybackPlaying(false);
-    setPlaybackPct(pct);
+    startTransition(() => {
+      setPlaybackPct(pct);
+    });
   }, []);
 
   const handleTogglePlaybackPlay = useCallback(() => {
@@ -352,60 +388,56 @@ export const App: React.FC = () => {
   }, []);
 
   const handleExportGeoJson = useCallback(() => {
-    const activeSol = getActiveSolution(simState);
-    const geoJson = generateDispatchGeoJson(
-      activeSol,
-      simState.vehicleSpecs,
-      displayVehicles,
-      simState.geofences,
-      twinState,
-    );
-    triggerBlobDownload(
-      geoJson,
-      'fleetpulse-saigon-dispatch.geojson',
-      'application/geo+json;charset=utf-8',
-    );
-  }, [simState, displayVehicles, twinState]);
+    void import('./engines/dispatchExportEngine').then(({ generateDispatchGeoJson }) => {
+      const activeSol = getActiveSolution(simState);
+      const geoJson = generateDispatchGeoJson(
+        activeSol,
+        simState.vehicleSpecs,
+        displayVehicles,
+        simState.geofences,
+        twinStateRef.current,
+      );
+      triggerBlobDownload(
+        geoJson,
+        'fleetpulse-saigon-dispatch.geojson',
+        'application/geo+json;charset=utf-8',
+      );
+    });
+  }, [simState, displayVehicles]);
 
   const handleExportCsv = useCallback(() => {
-    const activeSol = getActiveSolution(simState);
-    const csv = generateDispatchCsv(
-      activeSol,
-      simState.vehicleSpecs,
-      displayVehicles,
-      lang,
-    );
-    const suffix = activeSol.mode === 'OPTIMIZED_CW_2OPT' ? 'optimized' : 'baseline';
-    triggerBlobDownload(
-      csv,
-      `fleetpulse-dispatch-${suffix}-${lang}.csv`,
-      'text/csv;charset=utf-8',
-    );
+    void import('./engines/dispatchExportEngine').then(({ generateDispatchCsv }) => {
+      const activeSol = getActiveSolution(simState);
+      const csv = generateDispatchCsv(
+        activeSol,
+        simState.vehicleSpecs,
+        displayVehicles,
+        lang,
+      );
+      const suffix = activeSol.mode === 'OPTIMIZED_CW_2OPT' ? 'optimized' : 'baseline';
+      triggerBlobDownload(
+        csv,
+        `fleetpulse-dispatch-${suffix}-${lang}.csv`,
+        'text/csv;charset=utf-8',
+      );
+    });
   }, [simState, displayVehicles, lang]);
 
   const handleExportJson = useCallback(() => {
-    const activeSol = getActiveSolution(simState);
-    const json = generateDispatchJson(
-      activeSol,
-      simState.comparison,
-      simState.vehicleSpecs,
-      displayVehicles,
-    );
-    triggerBlobDownload(
-      json,
-      'fleetpulse-dispatch-snapshot.json',
-      'application/json;charset=utf-8',
-    );
-  }, [simState, displayVehicles]);
-
-  const manifestData = useMemo(() => {
-    const activeSol = getActiveSolution(simState);
-    return buildA4ManifestData(
-      activeSol,
-      simState.comparison,
-      simState.vehicleSpecs,
-      displayVehicles,
-    );
+    void import('./engines/dispatchExportEngine').then(({ generateDispatchJson }) => {
+      const activeSol = getActiveSolution(simState);
+      const json = generateDispatchJson(
+        activeSol,
+        simState.comparison,
+        simState.vehicleSpecs,
+        displayVehicles,
+      );
+      triggerBlobDownload(
+        json,
+        'fleetpulse-dispatch-snapshot.json',
+        'application/json;charset=utf-8',
+      );
+    });
   }, [simState, displayVehicles]);
 
   const handleTriggerPrint = useCallback(() => {
@@ -483,18 +515,20 @@ export const App: React.FC = () => {
       }
     >
       <RightControlPanel
-        state={simState}
-        displayVehicles={displayVehicles}
-        displayGeofenceLog={displayGeofenceLog}
+        state={deferredSimState}
+        displayVehicles={deferredDisplayVehicles}
+        displayGeofenceLog={deferredGeofenceLog}
         t={t}
         lang={lang}
         nightMap={true}
         activeTab={mobileNav && mobileView === 'fleet' ? 'manifest' : rightTab}
         onChangeTab={(nextTab) => {
-          setRightTab(nextTab);
-          if (mobileNav) {
-            setMobileView(nextTab === 'manifest' ? 'fleet' : 'optimizer');
-          }
+          startTransition(() => {
+            setRightTab(nextTab);
+            if (mobileNav) {
+              setMobileView(nextTab === 'manifest' ? 'fleet' : 'optimizer');
+            }
+          });
         }}
         selectedVehicleId={selectedVehicleId}
         onSelectVehicle={handleSelectVehicle}
@@ -539,7 +573,13 @@ export const App: React.FC = () => {
           shortcutsOpen={shortcutsOpen}
           onToggleShortcuts={() => setShortcutsOpen((prev) => !prev)}
           docsOpen={docsOpen}
+          onPrefetchDocs={() => {
+            void import('./components/ProjectDocsDrawer');
+          }}
           onOpenDocs={() => {
+            window.dispatchEvent(
+              new CustomEvent('tvt:pause-bg-webgl', { detail: { paused: true } }),
+            );
             setShortcutsOpen(false);
             setDocsOpen(true);
           }}
@@ -562,8 +602,9 @@ export const App: React.FC = () => {
                     simState={simState}
                     displayVehicles={displayVehicles}
                     displayGeofenceLog={displayGeofenceLog}
-                    twinState={twinState}
-                    onChangeTwinState={setTwinState}
+                    twinResetToken={twinResetToken}
+                    docsOpen={docsOpen}
+                    onTwinStateSync={handleTwinStateSync}
                     t={t}
                     lang={lang}
                     selectedVehicleId={selectedVehicleId}
@@ -648,8 +689,9 @@ export const App: React.FC = () => {
                       simState={simState}
                       displayVehicles={displayVehicles}
                       displayGeofenceLog={displayGeofenceLog}
-                      twinState={twinState}
-                      onChangeTwinState={setTwinState}
+                      twinResetToken={twinResetToken}
+                      docsOpen={docsOpen}
+                      onTwinStateSync={handleTwinStateSync}
                       t={t}
                       lang={lang}
                       selectedVehicleId={selectedVehicleId}
@@ -792,7 +834,8 @@ export const App: React.FC = () => {
       {printModalOpen && (
         <Suspense fallback={null}>
           <A4PrintManifest
-            manifest={manifestData}
+            simState={deferredSimState}
+            displayVehicles={deferredDisplayVehicles}
             t={t}
             lang={lang}
             isModalOpen={printModalOpen}
@@ -807,7 +850,12 @@ export const App: React.FC = () => {
         <Suspense fallback={null}>
           <ProjectDocsDrawer
             isOpen={docsOpen}
-            onClose={() => setDocsOpen(false)}
+            onClose={() => {
+              setDocsOpen(false);
+              window.dispatchEvent(
+                new CustomEvent('tvt:pause-bg-webgl', { detail: { paused: false } }),
+              );
+            }}
             lang={lang}
           />
         </Suspense>

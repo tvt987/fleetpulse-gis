@@ -50,6 +50,16 @@ import {
   createLivingSaigonActors,
   type LivingSaigonActorsBundle,
 } from './livingSaigonActors';
+import {
+  createFleetTourState,
+  evaluateFleetTourPose,
+  jumpToFleetTourStop,
+  startFleetTour,
+  stepFleetTourState,
+  stopFleetTour,
+  toggleFleetTour,
+  type FleetTourState,
+} from './fleetTourEngine';
 
 export type TwinCameraMode = 'ISOMETRIC' | 'DRONE_FOLLOW' | 'STREET_CHASE' | 'GIS_SYNC';
 
@@ -65,6 +75,7 @@ export interface SaigonSceneCallbacks {
   readonly onGroundClicked: (x: number, z: number) => void;
   readonly onHoverChanged: (id: string | null) => void;
   readonly onActivityStateChanged?: (state: FleetActivityState) => void;
+  readonly onTourStateChanged?: (state: FleetTourState, stopChanged: boolean) => void;
   readonly onTelemetryTick: (payload: {
     fps: number;
     frameTimeMs: number;
@@ -831,6 +842,7 @@ export class SaigonMonsoonSceneController {
     initialPhase: 'PEAK_DISPATCH',
     autoCycle: true,
   });
+  private tourState: FleetTourState = createFleetTourState(false);
   private weatherPreset: MonsoonWeatherPreset = 'MONSOON_SQUALL';
   private shiftProgressPct = 15;
   private cameraMode: TwinCameraMode = 'ISOMETRIC';
@@ -888,6 +900,7 @@ export class SaigonMonsoonSceneController {
     });
 
     const reg = this.runtime.registry;
+    const isSwiftShader = this.runtime.renderTier === 'balanced-swiftshader';
     this.pmrem = new SkyDiurnalPMREM(this.runtime.renderer, 'summer');
     reg.track(this.pmrem);
 
@@ -901,14 +914,15 @@ export class SaigonMonsoonSceneController {
     this.sunLight = new THREE.DirectionalLight('#8ec5f0', 1.85);
     this.sunLight.position.set(-68, 56, -52);
     this.sunLight.castShadow = true;
-    const shadowRes = this.runtime.tierProfile.shadowMapSize; // 512 SW / 2048 GPU
+    const shadowRes = this.runtime.tierProfile.shadowMapSize; // 512 BasicShadowMap SW / 2048 PCFSoft GPU
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 220;
-    this.sunLight.shadow.camera.left = -56;
-    this.sunLight.shadow.camera.right = 56;
-    this.sunLight.shadow.camera.top = 56;
-    this.sunLight.shadow.camera.bottom = -56;
+    const shadowExtent = isSwiftShader ? 48 : 56;
+    this.sunLight.shadow.camera.left = -shadowExtent;
+    this.sunLight.shadow.camera.right = shadowExtent;
+    this.sunLight.shadow.camera.top = shadowExtent;
+    this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.bias = -0.0006;
     this.scene.add(this.sunLight);
 
@@ -919,19 +933,21 @@ export class SaigonMonsoonSceneController {
     // 1. Atmospheric Sky Dome (AtmosphericSkyGLSL)
     this.skyMat = createAtmosphericSkyMaterial(0.84);
     reg.track(this.skyMat);
-    const skyGeo = reg.track(new THREE.SphereGeometry(270, 20, 14));
+    const skyGeo = reg.track(new THREE.SphereGeometry(270, isSwiftShader ? 14 : 20, isSwiftShader ? 10 : 14));
     const skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
     skyMesh.frustumCulled = false;
     this.scene.add(skyMesh);
 
-    // 2. 112x112 Displaced Saigon Terrain + Baked 512x512 Wet-Asphalt DataTexture Stack
+    // 2. Displaced Saigon Terrain + Baked Wet-Asphalt DataTexture Stack (LOD-scaled for SwiftShader 60 FPS)
     const terrainBake = bakeSaigonMonsoonTerrainPbr(
       initialTwin.nodes,
       initialTwin.edges,
       reg,
-      512,
+      isSwiftShader ? 256 : 512,
     );
-    const terrainGeo = reg.track(createSaigonDisplacedTerrainGeometry(terrainBake, 112));
+    const terrainGeo = reg.track(
+      createSaigonDisplacedTerrainGeometry(terrainBake, isSwiftShader ? 68 : 112),
+    );
     this.terrainMat = reg.track(
       new THREE.MeshStandardMaterial({
         map: terrainBake.textures.map,
@@ -1288,8 +1304,8 @@ export class SaigonMonsoonSceneController {
     if (this.trafficInstanced.instanceColor) this.trafficInstanced.instanceColor.needsUpdate = true;
     this.scene.add(this.trafficInstanced);
 
-    // 10. Instanced Slanted Monsoon Squall Rain Streaks (1 draw call, 220 tris!)
-    const rainCount = 110;
+    // 10. Instanced Slanted Monsoon Squall Rain Streaks (1 draw call, scaled for SwiftShader 60 FPS)
+    const rainCount = isSwiftShader ? 56 : 110;
     const rainGeo = reg.track(new THREE.PlaneGeometry(0.05, 1.75));
     const rainMat = reg.track(
       new THREE.MeshBasicMaterial({
@@ -1404,6 +1420,46 @@ export class SaigonMonsoonSceneController {
     return this.activityState;
   }
 
+  public toggleTour(): FleetTourState {
+    this.tourState = toggleFleetTour(this.tourState);
+    if (this.tourState.active) {
+      this.cameraMode = 'ISOMETRIC';
+      this.selectedId = null;
+    }
+    this.callbacks.onTourStateChanged?.(this.tourState, this.tourState.active);
+    return this.tourState;
+  }
+
+  public setTourActive(active: boolean, startIndex = 0): FleetTourState {
+    this.tourState = active
+      ? startFleetTour(this.tourState, startIndex)
+      : stopFleetTour(this.tourState);
+    if (this.tourState.active) {
+      this.cameraMode = 'ISOMETRIC';
+      this.selectedId = null;
+    }
+    this.callbacks.onTourStateChanged?.(this.tourState, this.tourState.active);
+    return this.tourState;
+  }
+
+  public jumpToTourStop(stopIndex: number): FleetTourState {
+    this.tourState = jumpToFleetTourStop(this.tourState, stopIndex);
+    this.cameraMode = 'ISOMETRIC';
+    this.selectedId = null;
+    this.callbacks.onTourStateChanged?.(this.tourState, true);
+    return this.tourState;
+  }
+
+  public getTourState(): FleetTourState {
+    return this.tourState;
+  }
+
+  private disengageTourIfActive(): void {
+    if (!this.tourState.active) return;
+    this.tourState = stopFleetTour(this.tourState);
+    this.callbacks.onTourStateChanged?.(this.tourState, false);
+  }
+
   public updateTwinState(next: UrbanTwinState): void {
     this.twinState = next;
     this.rebuildDynamicLayers(next);
@@ -1422,6 +1478,9 @@ export class SaigonMonsoonSceneController {
   }
 
   public setCameraMode(mode: TwinCameraMode): void {
+    if (mode !== 'ISOMETRIC') {
+      this.disengageTourIfActive();
+    }
     this.cameraMode = mode;
     this.selectedId = mode === 'ISOMETRIC' ? null : this.followedUnit.id;
   }
@@ -1463,6 +1522,7 @@ export class SaigonMonsoonSceneController {
   }
 
   public resetCamera(): void {
+    this.disengageTourIfActive();
     this.yaw = 0.54;
     this.pitch = 0.52;
     this.distance = 76;
@@ -1903,11 +1963,20 @@ export class SaigonMonsoonSceneController {
       bundle.groundRing.position.set(sample.x, 0.09, sample.z);
     }
 
-    // 7. Exponentially Damped Camera Controller (ISOMETRIC | DRONE_FOLLOW | STREET_CHASE | GIS_SYNC)
+    // 7. Exponentially Damped Camera Controller (GUIDED TOUR | ISOMETRIC | DRONE_FOLLOW | STREET_CHASE | GIS_SYNC)
     let activeAltM = 86;
     let activeHeadingDeg = 142;
 
-    if (this.cameraMode === 'DRONE_FOLLOW') {
+    if (this.tourState.active && this.cameraMode === 'ISOMETRIC') {
+      const prevTourIdx = this.tourState.currentIndex;
+      this.tourState = stepFleetTourState(this.tourState, dt);
+      if (this.tourState.currentIndex !== prevTourIdx) {
+        this.callbacks.onTourStateChanged?.(this.tourState, true);
+      }
+      const pose = evaluateFleetTourPose(this.tourState);
+      _desiredCamPos.set(pose.cameraX, pose.cameraY, pose.cameraZ);
+      _desiredLookAt.set(pose.lookAtX, pose.lookAtY, pose.lookAtZ);
+    } else if (this.cameraMode === 'DRONE_FOLLOW') {
       const db =
         this.droneBundles.find((d) => this.followedUnit.kind === 'DRONE' && d.droneId === this.followedUnit.id) ??
         this.droneBundles[0];
@@ -2029,6 +2098,7 @@ export class SaigonMonsoonSceneController {
       const dy = e.clientY - this.downY;
       if (Math.hypot(dx, dy) > 5) {
         this.didDrag = true;
+        this.disengageTourIfActive();
         if (this.cameraMode === 'ISOMETRIC') {
           this.yaw = this.startYaw - dx * 0.006;
           this.pitch = Math.max(0.26, Math.min(1.18, this.startPitch + dy * 0.005));

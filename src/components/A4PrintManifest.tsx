@@ -1,10 +1,19 @@
-import React from 'react';
-import type { A4DispatchManifest, LanguageCode } from '../engines/types';
+import React, { useEffect, useMemo } from 'react';
+import { buildA4ManifestData } from '../engines/dispatchExportEngine';
+import { getActiveSolution } from '../engines/fleetTelemetryEngine';
+import type {
+  A4DispatchManifest,
+  FleetSimulationState,
+  LanguageCode,
+  VehicleTelemetryState,
+} from '../engines/types';
 import type { Translations } from '../i18n/translations';
 import { BrandRouteIcon, PrinterIcon, XIcon } from './Icons';
 
 interface A4PrintManifestProps {
-  manifest: A4DispatchManifest;
+  manifest?: A4DispatchManifest;
+  simState?: FleetSimulationState;
+  displayVehicles?: Readonly<Record<string, VehicleTelemetryState>>;
   t: Translations;
   lang: LanguageCode;
   isModalOpen: boolean;
@@ -157,13 +166,41 @@ const ManifestDocumentBody: React.FC<{
 );
 
 export const A4PrintManifest: React.FC<A4PrintManifestProps> = ({
-  manifest,
+  manifest: providedManifest,
+  simState,
+  displayVehicles,
   t,
   lang,
   isModalOpen,
   onCloseModal,
   onTriggerPrint,
 }) => {
+  useEffect(() => {
+    if (!isModalOpen) return;
+    window.dispatchEvent(
+      new CustomEvent('tvt:pause-bg-webgl', { detail: { paused: true } }),
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent('tvt:pause-bg-webgl', { detail: { paused: false } }),
+      );
+    };
+  }, [isModalOpen]);
+
+  const manifest = useMemo(() => {
+    if (providedManifest) return providedManifest;
+    if (!simState) return null;
+    const activeSol = getActiveSolution(simState);
+    return buildA4ManifestData(
+      activeSol,
+      simState.comparison,
+      simState.vehicleSpecs,
+      displayVehicles ?? simState.vehicles,
+    );
+  }, [providedManifest, simState, displayVehicles]);
+
+  if (!manifest) return null;
+
   return (
     <>
       {/* Dedicated Print-Only Layer (always rendered cleanly for @media print) */}

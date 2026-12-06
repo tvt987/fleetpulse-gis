@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
+import { formatMinutesAsClock } from '../engines/timeFormat';
 import type { ShiftPlaybackSnapshot } from '../engines/types';
 import type { Translations } from '../i18n/translations';
 import { ClockIcon, PauseIcon, PlayIcon } from './Icons';

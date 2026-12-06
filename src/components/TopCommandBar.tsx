@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
+import { formatMinutesAsClock } from '../engines/timeFormat';
 import { getActiveSolution } from '../engines/fleetTelemetryEngine';
 import type { FleetApiMode } from '../engines/apiClient';
 import type {
@@ -39,6 +39,7 @@ interface TopCommandBarProps {
   onToggleShortcuts: () => void;
   docsOpen: boolean;
   onOpenDocs: () => void;
+  onPrefetchDocs?: () => void;
 }
 
 export const TopCommandBar: React.FC<TopCommandBarProps> = ({
@@ -59,6 +60,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   onToggleShortcuts,
   docsOpen,
   onOpenDocs,
+  onPrefetchDocs,
 }) => {
   const activeSolution = getActiveSolution(state);
   const simClockMin = state.dispatchStartMin + state.simTimeSec / 60;
@@ -243,6 +245,8 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
         <button
           type="button"
           onClick={onOpenDocs}
+          onPointerEnter={onPrefetchDocs}
+          onFocus={onPrefetchDocs}
           data-testid="project-docs-launcher"
           aria-expanded={docsOpen}
           title={

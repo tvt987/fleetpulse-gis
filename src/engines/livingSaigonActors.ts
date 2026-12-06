@@ -1,12 +1,33 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DisposableRegistry } from '../graphics';
 import type { LivingWorldCue } from './fleetActivityDirector';
 import { samplePolylineXZAtProgress, type PointXZ } from './urbanDroneTwinEngine';
+
+function mergeStaticParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const cleanParts = parts.map((g) => {
+    const nonIdx = g.index ? g.toNonIndexed() : g.clone();
+    if (!nonIdx.getAttribute('normal')) nonIdx.computeVertexNormals();
+    if (!nonIdx.getAttribute('uv')) {
+      const count = nonIdx.getAttribute('position').count;
+      nonIdx.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    return nonIdx;
+  });
+  const merged = mergeGeometries(cleanParts, false);
+  for (const g of parts) g.dispose();
+  for (const g of cleanParts) g.dispose();
+  if (!merged) {
+    throw new Error('Failed to merge living actor static parts');
+  }
+  return merged;
+}
 
 // Zero-allocation scratch objects shared across rAF updates
 const _scratchVecA = new THREE.Vector3();
 const _scratchVecB = new THREE.Vector3();
 const _scratchColor = new THREE.Color();
+const _scratchDummy = new THREE.Object3D();
 
 export interface LivingSaigonActorsBundle {
   readonly root: THREE.Group;
@@ -607,57 +628,59 @@ function buildEvDeliveryVan(
   lowerBody.castShadow = true;
   root.add(lowerBody);
 
-  const upperCargo = new THREE.Mesh(reg.track(new THREE.BoxGeometry(1.16, 0.68, 1.82)), bodyMat);
-  upperCargo.position.set(0, 0.84, -0.34);
-  upperCargo.castShadow = true;
-  root.add(upperCargo);
-
-  const cab = new THREE.Mesh(reg.track(new THREE.BoxGeometry(1.1, 0.6, 0.72)), bodyMat);
-  cab.position.set(0, 0.8, 0.88);
-  root.add(cab);
+  // Merged upper cargo + cab (1 draw call!)
+  const upperCargoG = new THREE.BoxGeometry(1.16, 0.68, 1.82);
+  upperCargoG.translate(0, 0.84, -0.34);
+  const cabG = new THREE.BoxGeometry(1.1, 0.6, 0.72);
+  cabG.translate(0, 0.8, 0.88);
+  const upperBody = new THREE.Mesh(reg.track(mergeStaticParts([upperCargoG, cabG])), bodyMat);
+  upperBody.castShadow = true;
+  root.add(upperBody);
 
   const windshield = new THREE.Mesh(reg.track(new THREE.BoxGeometry(1.04, 0.36, 0.14)), glassMat);
   windshield.position.set(0, 0.86, 1.22);
   windshield.rotation.x = -0.26;
   root.add(windshield);
 
-  const sideStripe = new THREE.Mesh(
-    reg.track(new THREE.BoxGeometry(1.21, 0.08, 1.66)),
-    stripeMat,
-  );
-  sideStripe.position.set(0, 0.56, -0.26);
-  root.add(sideStripe);
+  // Merged side stripe + roof pod (1 draw call!)
+  const sideStripeG = new THREE.BoxGeometry(1.21, 0.08, 1.66);
+  sideStripeG.translate(0, 0.56, -0.26);
+  const roofPodG = new THREE.BoxGeometry(0.68, 0.12, 0.36);
+  roofPodG.translate(0, 1.24, 0.45);
+  root.add(new THREE.Mesh(reg.track(mergeStaticParts([sideStripeG, roofPodG])), stripeMat));
 
-  const roofPod = new THREE.Mesh(reg.track(new THREE.BoxGeometry(0.68, 0.12, 0.36)), stripeMat);
-  roofPod.position.set(0, 1.24, 0.45);
-  root.add(roofPod);
-
-  const wheelGeo = reg.track(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 10));
+  // Merged 4 wheels (1 draw call!)
+  const wheelParts: THREE.BufferGeometry[] = [];
   for (const [wx, wz] of [
     [-0.58, 0.8],
     [0.58, 0.8],
     [-0.58, -0.82],
     [0.58, -0.82],
   ]) {
-    const w = new THREE.Mesh(wheelGeo, wheelMat);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(wx, 0.22, wz);
-    root.add(w);
+    const wg = new THREE.CylinderGeometry(0.22, 0.22, 0.16, 10);
+    wg.rotateZ(Math.PI / 2);
+    wg.translate(wx, 0.22, wz);
+    wheelParts.push(wg);
   }
+  root.add(new THREE.Mesh(reg.track(mergeStaticParts(wheelParts)), wheelMat));
 
-  const lampGeo = reg.track(new THREE.BoxGeometry(0.22, 0.11, 0.07));
+  // Merged headlights & brake lights (2 draw calls instead of 4!)
+  const hlParts: THREE.BufferGeometry[] = [];
+  const tlParts: THREE.BufferGeometry[] = [];
+  for (const sx of [-0.36, 0.36]) {
+    const hlg = new THREE.BoxGeometry(0.22, 0.11, 0.07);
+    hlg.translate(sx, 0.46, 1.3);
+    hlParts.push(hlg);
+
+    const tlg = new THREE.BoxGeometry(0.22, 0.11, 0.07);
+    tlg.translate(sx, 0.48, -1.3);
+    tlParts.push(tlg);
+  }
+  root.add(new THREE.Mesh(reg.track(mergeStaticParts(hlParts)), headlightMat));
+  root.add(new THREE.Mesh(reg.track(mergeStaticParts(tlParts)), brakeMat));
+
   const beamGeo = reg.track(new THREE.PlaneGeometry(0.92, 2.2));
   beamGeo.rotateX(-Math.PI / 2);
-  for (const sx of [-0.36, 0.36]) {
-    const hl = new THREE.Mesh(lampGeo, headlightMat);
-    hl.position.set(sx, 0.46, 1.3);
-    root.add(hl);
-
-    const tl = new THREE.Mesh(lampGeo, brakeMat);
-    tl.position.set(sx, 0.48, -1.3);
-    root.add(tl);
-  }
-
   const headBeam = new THREE.Mesh(beamGeo, coneMat);
   headBeam.position.set(0, 0.08, 2.45);
   root.add(headBeam);
@@ -857,22 +880,29 @@ function buildCourierMotorbike(
   const hlMat = reg.track(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
   const tlMat = reg.track(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
 
-  const body = new THREE.Mesh(reg.track(new THREE.BoxGeometry(0.32, 0.34, 1.18)), frameMat);
-  body.position.set(0, 0.32, 0);
-  root.add(body);
-
-  const wheelGeo = reg.track(new THREE.CylinderGeometry(0.18, 0.18, 0.1, 8));
+  // Merged bike frame + 2 wheels (1 draw call instead of 3!)
+  const bikeParts: THREE.BufferGeometry[] = [];
+  const bodyG = new THREE.BoxGeometry(0.32, 0.34, 1.18);
+  bodyG.translate(0, 0.32, 0);
+  bikeParts.push(bodyG);
   for (const wz of [0.44, -0.44]) {
-    const w = new THREE.Mesh(wheelGeo, frameMat);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(0, 0.18, wz);
-    root.add(w);
+    const wg = new THREE.CylinderGeometry(0.18, 0.18, 0.1, 8);
+    wg.rotateZ(Math.PI / 2);
+    wg.translate(0, 0.18, wz);
+    bikeParts.push(wg);
   }
+  root.add(new THREE.Mesh(reg.track(mergeStaticParts(bikeParts)), frameMat));
 
-  const fairing = new THREE.Mesh(reg.track(new THREE.BoxGeometry(0.3, 0.42, 0.24)), jacketMat);
-  fairing.position.set(0, 0.52, 0.46);
-  fairing.rotation.x = -0.22;
-  root.add(fairing);
+  // Merged fairing + rider jacket + parcel box (1 draw call instead of 3!)
+  const fairingG = new THREE.BoxGeometry(0.3, 0.42, 0.24);
+  fairingG.rotateX(-0.22);
+  fairingG.translate(0, 0.52, 0.46);
+  const riderG = new THREE.CapsuleGeometry(0.14, 0.26, 4, 8);
+  riderG.rotateX(0.18);
+  riderG.translate(0, 0.72, 0.06);
+  const parcelG = new THREE.BoxGeometry(0.46, 0.42, 0.46);
+  parcelG.translate(0, 0.68, -0.38);
+  root.add(new THREE.Mesh(reg.track(mergeStaticParts([fairingG, riderG, parcelG])), boxMat));
 
   const hl = new THREE.Mesh(reg.track(new THREE.BoxGeometry(0.16, 0.1, 0.06)), hlMat);
   hl.position.set(0, 0.58, 0.6);
@@ -882,18 +912,11 @@ function buildCourierMotorbike(
   tl.position.set(0, 0.42, -0.6);
   root.add(tl);
 
-  const rider = new THREE.Mesh(reg.track(new THREE.CapsuleGeometry(0.14, 0.26, 4, 8)), jacketMat);
-  rider.position.set(0, 0.72, 0.06);
-  rider.rotation.x = 0.18;
-  root.add(rider);
-
   const helmet = new THREE.Mesh(reg.track(new THREE.SphereGeometry(0.145, 10, 8)), helmetMat);
   helmet.position.set(0, 1.04, 0.1);
   root.add(helmet);
 
-  const parcelBox = new THREE.Mesh(reg.track(new THREE.BoxGeometry(0.46, 0.42, 0.46)), boxMat);
-  parcelBox.position.set(0, 0.68, -0.38);
-  root.add(parcelBox);
+  void jacketMat;
 
   return {
     root,
@@ -959,35 +982,62 @@ export function createLivingSaigonActors(
   coreShaft.receiveShadow = true;
   hubGroup.add(coreShaft);
 
-  // 4 cantilevered steel buttress struts supporting the elevated sky-deck
-  const strutGeo = reg.track(new THREE.CylinderGeometry(0.15, 0.22, 8.2, 8));
+  // Merged 4 cantilevered steel buttress struts + deck slab + wing bridge + launch pad + twin masts (1 draw call!)
+  const hubTitaniumParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 4; i++) {
     const ang = (i * Math.PI) / 2 + Math.PI / 4;
-    const strut = new THREE.Mesh(strutGeo, hubTitaniumMat);
-    strut.position.set(Math.cos(ang) * 2.25, HUB_DECK_Y - 3.8, Math.sin(ang) * 2.25);
-    strut.rotation.z = -Math.cos(ang) * 0.34;
-    strut.rotation.x = Math.sin(ang) * 0.34;
-    hubGroup.add(strut);
+    const sg = new THREE.CylinderGeometry(0.15, 0.22, 8.2, 8);
+    sg.rotateX(Math.sin(ang) * 0.34);
+    sg.rotateZ(-Math.cos(ang) * 0.34);
+    sg.translate(Math.cos(ang) * 2.25, HUB_DECK_Y - 3.8, Math.sin(ang) * 2.25);
+    hubTitaniumParts.push(sg);
   }
+  const deckSlabG = new THREE.CylinderGeometry(4.15, 3.78, 0.4, 8);
+  deckSlabG.translate(0, HUB_DECK_Y - 0.2, 0);
+  hubTitaniumParts.push(deckSlabG);
 
-  // Vertical glowing data-conduit fiber strips on tower shaft
-  const stripGeo = reg.track(new THREE.BoxGeometry(0.12, HUB_DECK_Y - 1.2, 0.12));
+  for (const [mx, mz] of [
+    [-2.1, -3.1],
+    [2.1, -3.0],
+  ]) {
+    const mg = new THREE.CylinderGeometry(0.06, 0.09, 4.4, 8);
+    mg.translate(mx, HUB_DECK_Y + 2.2, mz);
+    hubTitaniumParts.push(mg);
+  }
+  const wingBridgeG = new THREE.BoxGeometry(2.6, 0.24, 1.5);
+  wingBridgeG.translate(LAUNCH_WING_LOCAL_X * 0.58, HUB_DECK_Y - 0.14, LAUNCH_WING_LOCAL_Z * 0.65);
+  hubTitaniumParts.push(wingBridgeG);
+
+  const launchPadG = new THREE.CylinderGeometry(1.62, 1.48, 0.24, 16);
+  launchPadG.translate(LAUNCH_WING_LOCAL_X, HUB_DECK_Y - 0.12, LAUNCH_WING_LOCAL_Z);
+  hubTitaniumParts.push(launchPadG);
+
+  const hubTitaniumMerged = new THREE.Mesh(reg.track(mergeStaticParts(hubTitaniumParts)), hubTitaniumMat);
+  hubTitaniumMerged.castShadow = true;
+  hubTitaniumMerged.receiveShadow = true;
+  hubGroup.add(hubTitaniumMerged);
+
+  // Merged 4 vertical data-conduit fiber strips + deck rim + 2 mast beacon tips (1 draw call!)
+  const hubAccentParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 4; i++) {
     const ang = (i * Math.PI) / 2;
-    const strip = new THREE.Mesh(stripGeo, hubAccentMat);
-    strip.position.set(Math.cos(ang) * 1.5, (HUB_DECK_Y - 1.2) * 0.5, Math.sin(ang) * 1.5);
-    hubGroup.add(strip);
+    const stripG = new THREE.BoxGeometry(0.12, HUB_DECK_Y - 1.2, 0.12);
+    stripG.translate(Math.cos(ang) * 1.5, (HUB_DECK_Y - 1.2) * 0.5, Math.sin(ang) * 1.5);
+    hubAccentParts.push(stripG);
   }
-
-  // Open-Air Elevated Octagonal Glass Sky-Deck (NO opaque roof blocking Commander's face!)
-  const deckSlab = new THREE.Mesh(
-    reg.track(new THREE.CylinderGeometry(4.15, 3.78, 0.4, 8)),
-    hubTitaniumMat,
-  );
-  deckSlab.position.y = HUB_DECK_Y - 0.2;
-  deckSlab.castShadow = true;
-  deckSlab.receiveShadow = true;
-  hubGroup.add(deckSlab);
+  const deckRimG = new THREE.TorusGeometry(3.98, 0.07, 6, 16);
+  deckRimG.rotateX(Math.PI / 2);
+  deckRimG.translate(0, HUB_DECK_Y + 0.05, 0);
+  hubAccentParts.push(deckRimG);
+  for (const [mx, mz] of [
+    [-2.1, -3.1],
+    [2.1, -3.0],
+  ]) {
+    const tipG = new THREE.SphereGeometry(0.14, 10, 8);
+    tipG.translate(mx, HUB_DECK_Y + 4.45, mz);
+    hubAccentParts.push(tipG);
+  }
+  hubGroup.add(new THREE.Mesh(reg.track(mergeStaticParts(hubAccentParts)), hubAccentMat));
 
   const deckFloor = new THREE.Mesh(
     reg.track(new THREE.CylinderGeometry(3.82, 3.82, 0.08, 8)),
@@ -997,59 +1047,12 @@ export function createLivingSaigonActors(
   deckFloor.receiveShadow = true;
   hubGroup.add(deckFloor);
 
-  const deckRim = new THREE.Mesh(
-    reg.track(new THREE.TorusGeometry(3.98, 0.07, 6, 16)),
-    hubAccentMat,
-  );
-  deckRim.rotation.x = Math.PI / 2;
-  deckRim.position.y = HUB_DECK_Y + 0.05;
-  hubGroup.add(deckRim);
-
-  // Sleek low panoramic glass balustrade strictly on rear/side arc + ultra-low front skirt (never blocks torso or face!)
-  const rearGlassScreen = new THREE.Mesh(
-    reg.track(new THREE.CylinderGeometry(3.86, 3.86, 1.05, 16, 1, true, Math.PI * 0.62, Math.PI * 0.92)),
-    glassRailMat,
-  );
-  rearGlassScreen.position.y = HUB_DECK_Y + 0.56;
-  hubGroup.add(rearGlassScreen);
-
-  const lowGlassSkirt = new THREE.Mesh(
-    reg.track(new THREE.CylinderGeometry(3.86, 3.86, 0.42, 16, 1, true)),
-    glassRailMat,
-  );
-  lowGlassSkirt.position.y = HUB_DECK_Y + 0.24;
-  hubGroup.add(lowGlassSkirt);
-
-  // Twin slender rear telemetry comms masts (strictly behind deck, zero face occlusion!)
-  const mastGeo = reg.track(new THREE.CylinderGeometry(0.06, 0.09, 4.4, 8));
-  const beaconTipGeo = reg.track(new THREE.SphereGeometry(0.14, 10, 8));
-  for (const [mx, mz] of [
-    [-2.1, -3.1],
-    [2.1, -3.0],
-  ]) {
-    const mast = new THREE.Mesh(mastGeo, hubTitaniumMat);
-    mast.position.set(mx, HUB_DECK_Y + 2.2, mz);
-    hubGroup.add(mast);
-
-    const tip = new THREE.Mesh(beaconTipGeo, hubAccentMat);
-    tip.position.set(mx, HUB_DECK_Y + 4.45, mz);
-    hubGroup.add(tip);
-  }
-
-  // Cantilevered Drone Launch Wing off the city-facing left edge of the Traffic Hub
-  const wingBridge = new THREE.Mesh(
-    reg.track(new THREE.BoxGeometry(2.6, 0.24, 1.5)),
-    hubTitaniumMat,
-  );
-  wingBridge.position.set(LAUNCH_WING_LOCAL_X * 0.58, HUB_DECK_Y - 0.14, LAUNCH_WING_LOCAL_Z * 0.65);
-  hubGroup.add(wingBridge);
-
-  const launchPadDisc = new THREE.Mesh(
-    reg.track(new THREE.CylinderGeometry(1.62, 1.48, 0.24, 16)),
-    hubTitaniumMat,
-  );
-  launchPadDisc.position.set(LAUNCH_WING_LOCAL_X, HUB_DECK_Y - 0.12, LAUNCH_WING_LOCAL_Z);
-  hubGroup.add(launchPadDisc);
+  // Sleek low panoramic glass balustrade strictly on rear/side arc + ultra-low front skirt (merged: 1 draw call!)
+  const rearGlassG = new THREE.CylinderGeometry(3.86, 3.86, 1.05, 16, 1, true, Math.PI * 0.62, Math.PI * 0.92);
+  rearGlassG.translate(0, HUB_DECK_Y + 0.56, 0);
+  const lowSkirtG = new THREE.CylinderGeometry(3.86, 3.86, 0.42, 16, 1, true);
+  lowSkirtG.translate(0, HUB_DECK_Y + 0.24, 0);
+  hubGroup.add(new THREE.Mesh(reg.track(mergeStaticParts([rearGlassG, lowSkirtG])), glassRailMat));
 
   const launchRingMat = reg.track(
     new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide }),
@@ -1313,28 +1316,27 @@ export function createLivingSaigonActors(
     [-0.96, 0.96],
     [0.96, 0.96],
   ];
-  const armGeo = reg.track(new THREE.CylinderGeometry(0.055, 0.065, 1.42, 6));
-  const ductGeo = reg.track(new THREE.TorusGeometry(0.48, 0.058, 6, 14));
-  const bladeGeo = reg.track(new THREE.BoxGeometry(0.82, 0.03, 0.12));
-  const heroDroneRotors: THREE.Mesh[] = [];
-
+  // Merged 4 carbon arms + merged 4 glowing rotor ducts (2 draw calls instead of 8!)
+  const armParts: THREE.BufferGeometry[] = [];
+  const ductParts: THREE.BufferGeometry[] = [];
   for (const [rx, rz] of rotorOffsets) {
-    const arm = new THREE.Mesh(armGeo, droneCarbonMat);
-    arm.rotation.z = Math.PI / 2;
-    arm.rotation.y = rx * rz > 0 ? -Math.PI / 4 : Math.PI / 4;
-    arm.position.set(rx * 0.5, 0.06, rz * 0.5);
-    heroDroneGroup.add(arm);
+    const ag = new THREE.CylinderGeometry(0.055, 0.065, 1.42, 6);
+    ag.rotateZ(Math.PI / 2);
+    ag.rotateY(rx * rz > 0 ? -Math.PI / 4 : Math.PI / 4);
+    ag.translate(rx * 0.5, 0.06, rz * 0.5);
+    armParts.push(ag);
 
-    const duct = new THREE.Mesh(ductGeo, droneDuctMat);
-    duct.rotation.x = Math.PI / 2;
-    duct.position.set(rx, 0.15, rz);
-    heroDroneGroup.add(duct);
-
-    const blade = new THREE.Mesh(bladeGeo, droneBladeMat);
-    blade.position.set(rx, 0.19, rz);
-    heroDroneGroup.add(blade);
-    heroDroneRotors.push(blade);
+    const dg = new THREE.TorusGeometry(0.48, 0.058, 6, 14);
+    dg.rotateX(Math.PI / 2);
+    dg.translate(rx, 0.15, rz);
+    ductParts.push(dg);
   }
+  heroDroneGroup.add(new THREE.Mesh(reg.track(mergeStaticParts(armParts)), droneCarbonMat));
+  heroDroneGroup.add(new THREE.Mesh(reg.track(mergeStaticParts(ductParts)), droneDuctMat));
+
+  const bladeGeo = reg.track(new THREE.BoxGeometry(0.82, 0.03, 0.12));
+  const heroDroneRotorsInstanced = new THREE.InstancedMesh(bladeGeo, droneBladeMat, rotorOffsets.length);
+  heroDroneGroup.add(heroDroneRotorsInstanced);
 
   // =========================================================================
   // 3. ANIMATED SAIGON FLEET ACTORS (EV VANS + AMBULANCE + 6 COURIER BIKES)
@@ -1567,8 +1569,8 @@ export function createLivingSaigonActors(
   );
   root.add(bypassCoreTube);
 
-  // 10 animated glowing cyan directional pulses racing along the A* bypass arc
-  const bypassBeacons: THREE.Mesh[] = [];
+  // 10 animated glowing cyan directional pulses batched into 1 InstancedMesh (1 draw call instead of 10!)
+  const bypassBeaconCount = 10;
   const bypassBeaconMat = reg.track(
     new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
@@ -1578,11 +1580,13 @@ export function createLivingSaigonActors(
     }),
   );
   const bypassBeaconGeo = reg.track(new THREE.OctahedronGeometry(0.68, 0));
-  for (let i = 0; i < 10; i++) {
-    const m = new THREE.Mesh(bypassBeaconGeo, bypassBeaconMat);
-    root.add(m);
-    bypassBeacons.push(m);
-  }
+  const bypassBeaconsInstanced = new THREE.InstancedMesh(
+    bypassBeaconGeo,
+    bypassBeaconMat,
+    bypassBeaconCount,
+  );
+  bypassBeaconsInstanced.visible = false;
+  root.add(bypassBeaconsInstanced);
 
   scene.add(root);
 
@@ -1760,21 +1764,21 @@ export function createLivingSaigonActors(
       const bypassVisible = smoothBypass > 0.02;
       bypassOuterTube.visible = bypassVisible;
       bypassCoreTube.visible = bypassVisible;
+      bypassBeaconsInstanced.visible = bypassVisible;
       if (bypassVisible) {
         bypassGlowMat.opacity = (0.48 + Math.sin(elapsedSec * 3.6) * 0.14) * smoothBypass;
         bypassCoreMat.opacity = 0.94 * smoothBypass;
         bypassBeaconMat.opacity = 0.96 * smoothBypass;
-        for (let i = 0; i < bypassBeacons.length; i++) {
-          const u = (elapsedSec * 0.15 + i / bypassBeacons.length) % 1;
+        for (let i = 0; i < bypassBeaconCount; i++) {
+          const u = (elapsedSec * 0.15 + i / bypassBeaconCount) % 1;
           bypassCurve.getPoint(u, _scratchVecA);
-          bypassBeacons[i].visible = true;
-          bypassBeacons[i].position.set(_scratchVecA.x, _scratchVecA.y + 0.42, _scratchVecA.z);
-          bypassBeacons[i].rotation.y = elapsedSec * 3.4 + i;
+          _scratchDummy.position.set(_scratchVecA.x, _scratchVecA.y + 0.42, _scratchVecA.z);
+          _scratchDummy.rotation.set(0, elapsedSec * 3.4 + i, 0);
+          _scratchDummy.scale.set(1, 1, 1);
+          _scratchDummy.updateMatrix();
+          bypassBeaconsInstanced.setMatrixAt(i, _scratchDummy.matrix);
         }
-      } else {
-        for (let i = 0; i < bypassBeacons.length; i++) {
-          bypassBeacons[i].visible = false;
-        }
+        bypassBeaconsInstanced.instanceMatrix.needsUpdate = true;
       }
 
       // 8. Animate Hero Autonomous Last-Mile Delivery Drone & Rooftop Parcel Pad
@@ -1801,9 +1805,15 @@ export function createLivingSaigonActors(
       droneDropBeamMat.opacity = (0.3 + padPulse * 0.28) * smoothDroneBeacon;
 
       heroRotorAngle += dt * 36;
-      for (let i = 0; i < heroDroneRotors.length; i++) {
-        heroDroneRotors[i].rotation.y = i % 2 === 0 ? heroRotorAngle : -heroRotorAngle;
+      for (let i = 0; i < rotorOffsets.length; i++) {
+        const [rx, rz] = rotorOffsets[i];
+        _scratchDummy.position.set(rx, 0.19, rz);
+        _scratchDummy.rotation.set(0, i % 2 === 0 ? heroRotorAngle : -heroRotorAngle, 0);
+        _scratchDummy.scale.set(1, 1, 1);
+        _scratchDummy.updateMatrix();
+        heroDroneRotorsInstanced.setMatrixAt(i, _scratchDummy.matrix);
       }
+      heroDroneRotorsInstanced.instanceMatrix.needsUpdate = true;
     },
 
     dispose(): void {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
+import { formatMinutesAsClock } from '../engines/timeFormat';
 import {
   MAX_GEOFENCE_RADIUS_KM,
   MIN_GEOFENCE_RADIUS_KM,

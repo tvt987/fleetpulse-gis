@@ -12,7 +12,7 @@ import {
   unprojectSvgToLatLng,
 } from '../engines/geoMathEngine';
 import { getActiveSolution } from '../engines/fleetTelemetryEngine';
-import { formatMinutesAsClock } from '../engines/dispatchExportEngine';
+import { formatMinutesAsClock } from '../engines/timeFormat';
 import type {
   CustomStopDeltaInfo,
   CustomStopInput,

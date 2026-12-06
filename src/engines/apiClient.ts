@@ -1,12 +1,10 @@
-import {
-  simulateColdChainThermalExcursion,
-  type ColdChainThermalSimulationResult,
-  type ThermalSimulationInput,
+import type {
+  ColdChainThermalSimulationResult,
+  ThermalSimulationInput,
 } from './coldChainThermalEngine';
-import {
-  evaluateEvFleetElectrification,
-  type EvElectrificationInput,
-  type EvElectrificationResult,
+import type {
+  EvElectrificationInput,
+  EvElectrificationResult,
 } from './evFleetCarbonEngine';
 import {
   buildBaselineFifoSolution,
@@ -85,14 +83,20 @@ export async function runCvrpWithParityFallback(
   };
 }
 
-export function runThermalTwinSync(
+export async function runThermalTwinAsync(
   input: ThermalSimulationInput,
-): ColdChainThermalSimulationResult {
+): Promise<ColdChainThermalSimulationResult> {
+  const { simulateColdChainThermalExcursion } = await import(
+    './coldChainThermalEngine'
+  );
   return simulateColdChainThermalExcursion(input);
 }
 
-export function runElectrificationTwinSync(
+export async function runElectrificationTwinAsync(
   input: EvElectrificationInput,
-): EvElectrificationResult {
+): Promise<EvElectrificationResult> {
+  const { evaluateEvFleetElectrification } = await import(
+    './evFleetCarbonEngine'
+  );
   return evaluateEvFleetElectrification(input);
 }
