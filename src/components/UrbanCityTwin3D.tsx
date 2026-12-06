@@ -4,6 +4,11 @@ import {
   type TwinCameraMode,
   type TwinOverlayLayers,
 } from '../engines/saigonMonsoonSceneEngine';
+import {
+  FLEET_ACTIVITY_PHASES,
+  getFleetActivityPhaseSpec,
+  type FleetActivityPhaseId,
+} from '../engines/fleetActivityDirector';
 import type { MonsoonWeatherPreset } from '../graphics/saigonMonsoonAtmosphere';
 import type { ProjectedCalloutPin } from '../graphics';
 import {
@@ -38,6 +43,7 @@ import {
   TruckIcon,
   VideoCamIcon,
   XIcon,
+  ZapIcon,
 } from './Icons';
 
 const CorridorVectorMap = lazy(() =>
@@ -121,6 +127,8 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
     altitudeM: 86,
     headingDeg: 142,
   });
+  const [activityPhase, setActivityPhase] = useState<FleetActivityPhaseId>('PEAK_DISPATCH');
+  const [activityAutoCycle, setActivityAutoCycle] = useState<boolean>(true);
 
   const activeToolRef = useRef<TwinClickTool>(activeTool);
   useEffect(() => {
@@ -182,6 +190,10 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
         },
         onHoverChanged: () => {
           // Hover pin updates cleanly inside throttled onTelemetryTick
+        },
+        onActivityStateChanged: (nextActivity) => {
+          setActivityPhase(nextActivity.activePhase);
+          setActivityAutoCycle(nextActivity.autoCycle);
         },
         onTelemetryTick: ({ fps, frameTimeMs, altitudeM, headingDeg, calloutPins: pins }) => {
           if (fpsPillRef.current) {
@@ -293,6 +305,25 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
     setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
+  const handleSelectActivityPhase = useCallback((phaseId: FleetActivityPhaseId) => {
+    setActivityPhase(phaseId);
+    setActivityAutoCycle(false);
+    controllerRef.current?.setActivityPhase(phaseId);
+    if (cameraMode === 'GIS_SYNC') {
+      setCameraMode('ISOMETRIC');
+    }
+  }, [cameraMode]);
+
+  const handleToggleAutoCycle = useCallback(() => {
+    controllerRef.current?.toggleActivityAutoCycle();
+    setActivityAutoCycle((prev) => !prev);
+  }, []);
+
+  const activePhaseSpec = useMemo(
+    () => getFleetActivityPhaseSpec(activityPhase),
+    [activityPhase],
+  );
+
   const handleSelectTarget = useCallback(
     (kind: 'DRONE' | 'VAN', id: string) => {
       setFollowedUnit({ kind, id });
@@ -403,12 +434,13 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
 
       {/* TOP FLOATING TACTICAL HUD (High-Contrast >= 10:1, Zero Software WebGL Blur Stalls) */}
       <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-start justify-between gap-2">
-        {/* Top-Left: Click-to-Drop Tools + Scenario Triggers */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div
-            data-testid="twin-tool-toolbar"
-            className="pointer-events-auto inline-flex items-center gap-0.5 p-1 rounded-lg bg-[#071224]/92 border border-[#334155]/95 shadow-lg"
-          >
+        {/* Top-Left: Click-to-Drop Tools + Scenario Triggers + Saigon Fleet Living Ops Bar */}
+        <div className="flex flex-col items-start gap-1.5 min-w-0 max-w-full">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+            <div
+              data-testid="twin-tool-toolbar"
+              className="pointer-events-auto inline-flex items-center gap-0.5 p-1 rounded-lg bg-[#071224]/92 border border-[#334155]/95 shadow-lg max-w-full overflow-x-auto"
+            >
             {(
               [
                 ['DROP_FLOOD', lang === 'vi' ? 'Thả Ngập' : 'Drop Flood', CloudStormIcon, 'bg-[#DC2626]'],
@@ -470,6 +502,86 @@ export const UrbanCityTwin3D: React.FC<UrbanCityTwin3DProps> = ({
                 <span>{lang === 'vi' ? 'Xóa' : 'Clear'}</span>
               </button>
             )}
+          </div>
+          </div>
+
+          {/* Saigon Fleet Living Ops Bar (Wave 18 Interactive Activity Director) */}
+          <div
+            data-testid="saigon-living-ops-bar"
+            role="group"
+            aria-label={lang === 'vi' ? 'Thanh Điều Phối Sống Sài Gòn' : 'Saigon Fleet Living Ops Director'}
+            className="pointer-events-auto inline-flex items-center gap-0.5 p-1 rounded-lg bg-[#071224]/92 border border-[#1E3A5F] shadow-lg max-w-full overflow-x-auto"
+          >
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-1.5 py-0.5 font-mono-tech text-[9px] font-extrabold uppercase tracking-wider text-[#7DD3FC] whitespace-nowrap shrink-0">
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: activePhaseSpec.accentHex }}
+              />
+              <span>{lang === 'vi' ? 'VẬN HÀNH' : 'LIVING OPS'}</span>
+            </span>
+
+            {FLEET_ACTIVITY_PHASES.map((phase) => {
+              const active = phase.id === activityPhase;
+              const IconComp =
+                phase.id === 'PEAK_DISPATCH'
+                  ? TruckIcon
+                  : phase.id === 'MONSOON_REROUTE'
+                    ? CloudStormIcon
+                    : phase.id === 'GREEN_WAVE'
+                      ? ZapIcon
+                      : DroneIcon;
+              return (
+                <button
+                  key={phase.id}
+                  type="button"
+                  onClick={() => handleSelectActivityPhase(phase.id)}
+                  aria-pressed={active}
+                  data-testid={`living-phase-${phase.id.toLowerCase().replace(/_/g, '-')}`}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-extrabold whitespace-nowrap cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-[#38BDF8] text-[#04101F] shadow-xs'
+                      : 'text-[#E2E8F0] hover:bg-[#1E293B]'
+                  }`}
+                >
+                  <IconComp className="w-3 h-3 shrink-0" />
+                  <span>{lang === 'vi' ? phase.labelVi : phase.labelEn}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={handleToggleAutoCycle}
+              aria-pressed={activityAutoCycle}
+              data-testid="living-ops-auto-btn"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono-tech text-[9.5px] font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+                activityAutoCycle
+                  ? 'bg-[#064E3B]/90 border-[#10B981]/70 text-[#6EE7B7]'
+                  : 'bg-[#0B1B33] border-[#334155] text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  activityAutoCycle ? 'bg-[#34D399]' : 'bg-[#64748B]'
+                }`}
+              />
+              <span>{lang === 'vi' ? 'Tự Động' : 'Auto'}</span>
+            </button>
+          </div>
+
+          <div
+            data-testid="saigon-living-ops-readout"
+            className="pointer-events-auto hidden md:inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#071224]/88 border border-[#1E3A5F]/90 shadow-md max-w-[min(100%,540px)]"
+          >
+            <span
+              className="font-mono-tech text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-[#0F2942] whitespace-nowrap shrink-0"
+              style={{ color: activePhaseSpec.accentHex }}
+            >
+              {lang === 'vi' ? activePhaseSpec.badgeVi : activePhaseSpec.badgeEn}
+            </span>
+            <span className="text-[10px] text-[#CBD5E1] font-medium truncate">
+              {lang === 'vi' ? activePhaseSpec.captionVi : activePhaseSpec.captionEn}
+            </span>
           </div>
         </div>
 

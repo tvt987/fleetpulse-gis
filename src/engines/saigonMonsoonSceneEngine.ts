@@ -37,6 +37,19 @@ import {
   type UrbanGroundVan,
   type UrbanTwinState,
 } from './urbanDroneTwinEngine';
+import {
+  createFleetActivityState,
+  evaluateLivingWorldCue,
+  selectFleetActivityPhase,
+  stepFleetActivityFrame,
+  toggleFleetActivityAutoCycle,
+  type FleetActivityPhaseId,
+  type FleetActivityState,
+} from './fleetActivityDirector';
+import {
+  createLivingSaigonActors,
+  type LivingSaigonActorsBundle,
+} from './livingSaigonActors';
 
 export type TwinCameraMode = 'ISOMETRIC' | 'DRONE_FOLLOW' | 'STREET_CHASE' | 'GIS_SYNC';
 
@@ -51,6 +64,7 @@ export interface SaigonSceneCallbacks {
   readonly onUnitPicked: (kind: 'DRONE' | 'VAN', id: string) => void;
   readonly onGroundClicked: (x: number, z: number) => void;
   readonly onHoverChanged: (id: string | null) => void;
+  readonly onActivityStateChanged?: (state: FleetActivityState) => void;
   readonly onTelemetryTick: (payload: {
     fps: number;
     frameTimeMs: number;
@@ -119,7 +133,7 @@ interface RainDropSeed {
 const _dummyObj = new THREE.Object3D();
 const _desiredCamPos = new THREE.Vector3();
 const _desiredLookAt = new THREE.Vector3();
-const _currentLookAt = new THREE.Vector3(4, 3.2, 2);
+const _currentLookAt = new THREE.Vector3(6, 4.5, 4);
 const _ndc = new THREE.Vector2();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _hitPt = new THREE.Vector3();
@@ -810,8 +824,13 @@ export class SaigonMonsoonSceneController {
   private floodBundles: DynamicFloodBundle[] = [];
   private readonly hitMeshes: THREE.Object3D[] = [];
   private readonly calloutManager = new HoverCalloutManager();
+  private readonly livingActors: LivingSaigonActorsBundle;
 
   private twinState: UrbanTwinState;
+  private activityState: FleetActivityState = createFleetActivityState({
+    initialPhase: 'PEAK_DISPATCH',
+    autoCycle: true,
+  });
   private weatherPreset: MonsoonWeatherPreset = 'MONSOON_SQUALL';
   private shiftProgressPct = 15;
   private cameraMode: TwinCameraMode = 'ISOMETRIC';
@@ -830,17 +849,17 @@ export class SaigonMonsoonSceneController {
   private simClock = 12.5;
   private hudSyncAccum = 0;
 
-  // Orbit control state
-  private yaw = 0.56;
-  private pitch = 0.62;
-  private distance = 82;
-  private readonly orbitTarget = new THREE.Vector3(5, 3.0, 0);
+  // Orbit control state (frames Elevated Glass Hub + Commander + Saigon Corridor cleanly)
+  private yaw = 0.54;
+  private pitch = 0.52;
+  private distance = 76;
+  private readonly orbitTarget = new THREE.Vector3(6, 4.5, 4);
   private isPointerDown = false;
   private didDrag = false;
   private downX = 0;
   private downY = 0;
-  private startYaw = 0.56;
-  private startPitch = 0.62;
+  private startYaw = 0.54;
+  private startPitch = 0.52;
 
   private readonly callbacks: SaigonSceneCallbacks;
 
@@ -1354,16 +1373,35 @@ export class SaigonMonsoonSceneController {
       this.hitMeshes.push(db.hitMesh);
     }
 
+    // 13. Wave 18 Living Saigon Actors (Elevated Glass Hub + Commander + EV Vans + Ambulance + Couriers + Drone Drop)
+    this.livingActors = createLivingSaigonActors(this.scene, reg);
+
     this.rebuildDynamicLayers(initialTwin);
     this.applyAtmosphere(0);
 
-    // Initial hero camera framing (Dramatic Monsoon Twilight Saigon Corridor)
-    this.camera.position.set(42, 46, 56);
+    // Initial hero camera framing (Elevated Dispatch Hub + Dramatic Monsoon Twilight Saigon Corridor)
+    this.camera.position.set(39.9, 37.8, 60.6);
+    _currentLookAt.set(6, 4.5, 4);
     this.camera.lookAt(_currentLookAt);
 
     this.attachPointerListeners();
     this.runtime.start((dt, elapsedSec) => this.onFrame(dt, elapsedSec));
     this.runtime.renderSingleFrame(0.016);
+  }
+
+  public setActivityPhase(phaseId: FleetActivityPhaseId): void {
+    this.activityState = selectFleetActivityPhase(this.activityState, phaseId);
+    this.callbacks.onActivityStateChanged?.(this.activityState);
+    this.livingActors.update(0.016, this.simClock, evaluateLivingWorldCue(this.activityState), true);
+  }
+
+  public toggleActivityAutoCycle(): void {
+    this.activityState = toggleFleetActivityAutoCycle(this.activityState);
+    this.callbacks.onActivityStateChanged?.(this.activityState);
+  }
+
+  public getActivityState(): FleetActivityState {
+    return this.activityState;
   }
 
   public updateTwinState(next: UrbanTwinState): void {
@@ -1425,10 +1463,10 @@ export class SaigonMonsoonSceneController {
   }
 
   public resetCamera(): void {
-    this.yaw = 0.56;
-    this.pitch = 0.62;
-    this.distance = 82;
-    this.orbitTarget.set(5, 3.0, 0);
+    this.yaw = 0.54;
+    this.pitch = 0.52;
+    this.distance = 76;
+    this.orbitTarget.set(6, 4.5, 4);
     this.cameraMode = 'ISOMETRIC';
   }
 
@@ -1718,6 +1756,17 @@ export class SaigonMonsoonSceneController {
     if (this.running) {
       this.simClock += dt * (0.62 + this.speedMultiplier * 0.24);
     }
+
+    const prevPhase = this.activityState.activePhase;
+    const nextActivity = stepFleetActivityFrame(
+      this.activityState,
+      this.running ? dt : dt * 0.35,
+    );
+    this.activityState = nextActivity;
+    if (nextActivity.activePhase !== prevPhase) {
+      this.callbacks.onActivityStateChanged?.(nextActivity);
+    }
+    this.livingActors.update(dt, elapsedSec, evaluateLivingWorldCue(nextActivity));
 
     const curr = this.twinState;
 
@@ -2061,6 +2110,7 @@ export class SaigonMonsoonSceneController {
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('wheel', this.handleWheel);
+    this.livingActors.dispose();
     this.runtime.dispose();
   }
 }
