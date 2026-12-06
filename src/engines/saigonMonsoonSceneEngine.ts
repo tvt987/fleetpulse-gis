@@ -1972,10 +1972,9 @@ export class SaigonMonsoonSceneController {
     this.startPitch = this.pitch;
   };
 
-  private readonly handlePointerMove = (e: PointerEvent): void => {
-    const dom = this.runtime.renderer.domElement;
-    const rect = dom.getBoundingClientRect();
+  private lastHoverRaycastMs = 0;
 
+  private readonly handlePointerMove = (e: PointerEvent): void => {
     if (this.isPointerDown) {
       const dx = e.clientX - this.downX;
       const dy = e.clientY - this.downY;
@@ -1989,6 +1988,11 @@ export class SaigonMonsoonSceneController {
       return;
     }
 
+    const _nowH = performance.now();
+    if (_nowH - this.lastHoverRaycastMs < 45) return;
+    this.lastHoverRaycastMs = _nowH;
+    const dom = this.runtime.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
       return;
@@ -2046,7 +2050,7 @@ export class SaigonMonsoonSceneController {
   private attachPointerListeners(): void {
     const dom = this.runtime.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
-    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointermove', this.handlePointerMove, { passive: true });
     window.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: false });
   }
