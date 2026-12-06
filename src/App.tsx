@@ -67,6 +67,7 @@ import { isEditableKeyboardTarget } from './engines/wave9Smoothness';
 const A4PrintManifest = lazy(() => import('./components/A4PrintManifest'));
 const UrbanCityTwin3D = lazy(() => import('./components/UrbanCityTwin3D'));
 const RightControlPanel = lazy(() => import('./components/RightControlPanel'));
+const ProjectDocsDrawer = lazy(() => import('./components/ProjectDocsDrawer'));
 
 type MobileView = 'map' | 'fleet' | 'optimizer';
 
@@ -126,6 +127,7 @@ export const App: React.FC = () => {
   const [showBaselineGhost, setShowBaselineGhost] = useState(true);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>('map');
   const [playbackPct, setPlaybackPct] = useState<number | null>(null);
   const [playbackPlaying, setPlaybackPlaying] = useState(false);
@@ -417,8 +419,10 @@ export const App: React.FC = () => {
       if (e.key === 'Escape') {
         setShortcutsOpen(false);
         setPrintModalOpen(false);
+        setDocsOpen(false);
         return;
       }
+      if (docsOpen) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableKeyboardTarget(e.target)) return;
 
@@ -459,7 +463,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleToggleRun]);
+  }, [handleToggleRun, docsOpen]);
 
   const unackedCount = simState.alerts.filter((a) => !a.acknowledged).length;
   const visibleCustomDelta =
@@ -534,6 +538,11 @@ export const App: React.FC = () => {
           onOpenPrintPreview={() => setPrintModalOpen(true)}
           shortcutsOpen={shortcutsOpen}
           onToggleShortcuts={() => setShortcutsOpen((prev) => !prev)}
+          docsOpen={docsOpen}
+          onOpenDocs={() => {
+            setShortcutsOpen(false);
+            setDocsOpen(true);
+          }}
         />
 
         {/* Desktop Single-Drawer 3D Theater (76.4% Hero Canvas + 340px Collapsible Drawer) */}
@@ -789,6 +798,17 @@ export const App: React.FC = () => {
             isModalOpen={printModalOpen}
             onCloseModal={() => setPrintModalOpen(false)}
             onTriggerPrint={handleTriggerPrint}
+          />
+        </Suspense>
+      )}
+
+      {/* Lazy-Loaded Wave 18 Interactive Engineering Dossier & Docs Reader */}
+      {docsOpen && (
+        <Suspense fallback={null}>
+          <ProjectDocsDrawer
+            isOpen={docsOpen}
+            onClose={() => setDocsOpen(false)}
+            lang={lang}
           />
         </Suspense>
       )}

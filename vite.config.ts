@@ -8,6 +8,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    chunkSizeWarningLimit: 650,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -35,6 +36,13 @@ export default defineConfig({
             id.includes('/src/engines/evFleetCarbonEngine')
           ) {
             return 'workbench-deep';
+          }
+          if (
+            id.includes('/src/components/ProjectDocsDrawer') ||
+            id.includes('/src/docs/') ||
+            id.includes('/docs/')
+          ) {
+            return 'project-docs';
           }
           if (
             id.includes('/src/data/corridorData') ||

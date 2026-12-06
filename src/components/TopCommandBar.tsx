@@ -9,6 +9,7 @@ import type {
 } from '../engines/types';
 import type { Translations } from '../i18n/translations';
 import {
+  BookOpenIcon,
   BrandRouteIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -36,6 +37,8 @@ interface TopCommandBarProps {
   onOpenPrintPreview: () => void;
   shortcutsOpen: boolean;
   onToggleShortcuts: () => void;
+  docsOpen: boolean;
+  onOpenDocs: () => void;
 }
 
 export const TopCommandBar: React.FC<TopCommandBarProps> = ({
@@ -54,6 +57,8 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
   onOpenPrintPreview,
   shortcutsOpen,
   onToggleShortcuts,
+  docsOpen,
+  onOpenDocs,
 }) => {
   const activeSolution = getActiveSolution(state);
   const simClockMin = state.dispatchStartMin + state.simTimeSec / 60;
@@ -71,11 +76,11 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
       className="no-print h-[50px] shrink-0 border-b border-[#1E3A5F] bg-[#071122] text-[#F8FAFC] px-2.5 lg:px-3.5 flex items-center justify-between gap-2 z-30"
     >
       {/* Left Brand + API Parity Pill + Mission Clock */}
-      <div className="flex items-center gap-2 min-w-0 shrink-0">
-        <BrandRouteIcon className="w-7 h-7 shrink-0" />
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+        <BrandRouteIcon className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
         <div className="leading-tight shrink-0">
           <div className="flex items-center gap-1.5">
-            <h1 className="text-[13.5px] sm:text-sm font-extrabold tracking-tight whitespace-nowrap text-[#F8FAFC]">
+            <h1 className="text-[12.5px] sm:text-sm font-extrabold tracking-tight whitespace-nowrap text-[#F8FAFC]">
               {t.brandTitle}
             </h1>
             <span
@@ -108,35 +113,35 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
       </div>
 
       {/* Center Compact Mission Telemetry KPIs (Desktop xl+) */}
-      <div className="hidden xl:flex items-center gap-1.5 min-w-0">
-        <div className="px-2 py-1 rounded-md border border-[#1E3A5F] bg-[#0B1B33] flex items-center gap-1.5 whitespace-nowrap">
+      <div className="hidden xl:flex items-center gap-1 min-w-0">
+        <div className="px-1.5 py-1 rounded-md border border-[#1E3A5F] bg-[#0B1B33] flex items-center gap-1 whitespace-nowrap">
           <span className="text-[9.5px] uppercase tracking-wider font-semibold text-[#94A3B8]">
             {t.activeFleet}
           </span>
-          <span className="font-mono-tech text-[11.5px] font-extrabold text-[#38BDF8]">
+          <span className="font-mono-tech text-[11px] font-extrabold text-[#38BDF8]">
             {activeSolution.activeVehicleCount}/{state.vehicleSpecs.length}
           </span>
         </div>
 
         <div
-          className="px-2 py-1 rounded-md border border-[#1E3A5F] bg-[#0B1B33] flex items-center gap-1.5 whitespace-nowrap"
+          className="px-1.5 py-1 rounded-md border border-[#1E3A5F] bg-[#0B1B33] flex items-center gap-1 whitespace-nowrap"
           data-testid="topbar-distance-kpi"
         >
           <span className="text-[9.5px] uppercase tracking-wider font-semibold text-[#94A3B8]">
             {t.totalDistance}
           </span>
-          <span className="font-mono-tech text-[11.5px] font-extrabold text-[#F8FAFC]">
+          <span className="font-mono-tech text-[11px] font-extrabold text-[#F8FAFC]">
             {activeSolution.totalDistanceKm.toFixed(1)} km
           </span>
           {isOptimized && state.comparison.distanceSavedPct > 0 && (
-            <span className="font-mono-tech text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-[#0D9488] text-white">
+            <span className="font-mono-tech text-[9.5px] font-extrabold px-1 py-0.5 rounded bg-[#0D9488] text-white">
               -{state.comparison.distanceSavedPct.toFixed(1)}%
             </span>
           )}
         </div>
 
         <div
-          className={`px-2 py-1 rounded-md border flex items-center gap-1.5 whitespace-nowrap ${
+          className={`px-1.5 py-1 rounded-md border flex items-center gap-1 whitespace-nowrap ${
             breachCount > 0
               ? 'bg-[#450A0A] border-[#EF4444]/70 text-[#FECACA]'
               : 'border-[#1E3A5F] bg-[#0B1B33]'
@@ -147,7 +152,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
             {t.coldChainHealth}
           </span>
           <span
-            className={`font-mono-tech text-[11.5px] font-extrabold ${
+            className={`font-mono-tech text-[11px] font-extrabold ${
               breachCount > 0 ? 'text-[#F87171]' : 'text-[#34D399]'
             }`}
           >
@@ -210,7 +215,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           className="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#38BDF8] text-[10.5px] font-bold text-[#E2E8F0] cursor-pointer whitespace-nowrap"
         >
           <FileCodeIcon className="w-3.5 h-3.5 text-[#38BDF8]" />
-          <span>GeoJSON</span>
+          <span className="hidden 2xl:inline">GeoJSON</span>
         </button>
 
         <button
@@ -221,7 +226,7 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#0D9488] text-[10.5px] font-bold text-[#E2E8F0] cursor-pointer whitespace-nowrap"
         >
           <DownloadIcon className="w-3.5 h-3.5 text-[#34D399]" />
-          <span className="hidden xl:inline">{t.exportCsv}</span>
+          <span className="hidden 2xl:inline">{t.exportCsv}</span>
         </button>
 
         <button
@@ -232,7 +237,32 @@ export const TopCommandBar: React.FC<TopCommandBarProps> = ({
           className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#1E3A5F] bg-[#0B1B33] hover:border-[#38BDF8] text-[10.5px] font-bold text-[#E2E8F0] cursor-pointer whitespace-nowrap"
         >
           <PrinterIcon className="w-3.5 h-3.5 text-[#93C5FD]" />
-          <span className="hidden xl:inline">A4</span>
+          <span className="hidden 2xl:inline">A4</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenDocs}
+          data-testid="project-docs-launcher"
+          aria-expanded={docsOpen}
+          title={
+            lang === 'vi'
+              ? 'Tài liệu dự án & Kiến trúc kỹ thuật'
+              : 'Project engineering docs & architecture'
+          }
+          className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-md border text-[10.5px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+            docsOpen
+              ? 'border-[#38BDF8] bg-[#0EA5E9] text-[#04101F]'
+              : 'border-[#38BDF8]/55 bg-[#0F2942] hover:bg-[#163B5E] text-[#E0F2FE]'
+          }`}
+        >
+          <BookOpenIcon
+            className={`w-3.5 h-3.5 shrink-0 ${
+              docsOpen ? 'text-[#04101F]' : 'text-[#38BDF8]'
+            }`}
+          />
+          <span className="hidden sm:inline">{lang === 'vi' ? 'Tài Liệu' : 'Docs'}</span>
+          <span className="sm:hidden">Docs</span>
         </button>
 
         <button
